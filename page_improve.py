@@ -130,11 +130,16 @@ class ImprovePage:
         return "match" if app.in_match else "reading"
 
     def waiting_for(self):
-        """The numbers on the card that shows how far the reading is. None when it is not needed."""
-        app = self.app
-        if app.reader and app.games_per_rank().get(app.compare_rank(), 0) < real_games.STANDARD_ENOUGH:
-            return app.reader.own_left, app.reader.games
+        """What the card about missing games shows. None when it is not needed."""
+        app, reader = self.app, self.app.reader
+        if reader and app.games_per_rank().get(app.compare_rank(), 0) < real_games.STANDARD_ENOUGH:
+            return reader.own_left, reader.games, self.problem()
         return None
+
+    def problem(self):
+        """What Riot answered when the app has to wait for it, for example "Riot asks us to wait 34 seconds."."""
+        note = self.app.reader.note if self.app.reader else ""
+        return note if note.startswith("Riot ") else ""
 
     def start(self):
         """Go on reading. Without a key that works, the Builds page asks for one."""
@@ -209,7 +214,8 @@ class ImprovePage:
         b.ring(x + 62, y + 52, 68, [(read / need, "gold")], read, "head", 5)
         b.put(x + 120, y + 42, f"{read} of {need} {name} games for this comparison", "head")
         own = reader.own_left if reader else 0
-        now = f"First the app reads your own games, {own} left, then these." if own else "The app reads them now, one after the other."
+        now = self.problem() or (f"First the app reads your own games, {own} left, then these." if own else
+                                 "The app reads them now, one after the other.")
         words = {"reading": f"{now} The comparison appears here by itself at {need} games and gets more exact until "
                             f"{real_games.STANDARD_GAMES}.",
                  "match": "The app never reads while you play. It goes on after your match.",
