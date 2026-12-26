@@ -1,0 +1,25 @@
+# Private: your Riot key, your own games and your settings. These must never be uploaded.
+riot_key.txt
+settings.json
+match_history.json
+match_history_problem.json
+rank_history.json
+progress.json
+real_games.db*
+error_log.txt
+
+# Downloaded by the app on every PC
+items_cache.json
+pictures/
+
+# Made by Python, Windows and VS Code
+__pycache__/
+*.pyc
+*.new
+.vscode/
+desktop.ini
+Thumbs.db
+
+# The app under its old name
+league_helper.py
+league_helper.ico
