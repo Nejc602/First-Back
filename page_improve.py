@@ -23,7 +23,8 @@ class ImprovePage:
     def refresh(self):
         app = self.app
         self.board.show((app.version, self.choosing, repr(app.settings["goal"]), len(app.settings["goals_done"]), app.use_sample,
-                         len(app.champions), app.goal_now(), app.compare_rank(), app.my_rank, repr(app.games_per_rank()), self.state()))
+                         len(app.champions), app.goal_now(), app.compare_rank(), app.my_rank, repr(app.games_per_rank()), self.state(),
+                         self.waiting_for()))
 
     def escape(self):
         self.choose(False)
@@ -128,6 +129,13 @@ class ImprovePage:
             return "stopped"
         return "match" if app.in_match else "reading"
 
+    def waiting_for(self):
+        """The numbers on the card that shows how far the reading is. None when it is not needed."""
+        app = self.app
+        if app.reader and app.games_per_rank().get(app.compare_rank(), 0) < real_games.STANDARD_ENOUGH:
+            return app.reader.own_left, app.reader.games
+        return None
+
     def start(self):
         """Go on reading. Without a key that works, the Builds page asks for one."""
         if self.app.key_ended() or self.app.start_reading(real_games.load_key()):
@@ -195,14 +203,15 @@ class ImprovePage:
         return b.write(x, y + 4, f"Red: worse than the average {rank} player. Green: at least as good.", "small", "dim", wide)
 
     def missing(self, b, x, y, wide, rank):
-        """Too few games of this rank are read: how many there are, and what has to happen."""
-        need, name, state = real_games.STANDARD_ENOUGH, short(rank), self.state()
-        read = self.app.games_per_rank().get(rank, 0)
-        b.card(x, y, wide, 104, 12, "panel")
+        """Too few games of this rank are read: how many there are, what has to happen, and why other saved games do not count."""
+        need, name, state, reader = real_games.STANDARD_ENOUGH, short(rank), self.state(), self.app.reader
+        read, start = self.app.games_per_rank().get(rank, 0), b.mark()
         b.ring(x + 62, y + 52, 68, [(read / need, "gold")], read, "head", 5)
-        b.put(x + 120, y + 42, f"{read} of {need} {name} games read", "head")
-        words = {"reading": f"The app reads them now, one after the other. The comparison appears here by itself at {need} games and gets "
-                            f"more exact until {real_games.STANDARD_GAMES}.",
+        b.put(x + 120, y + 42, f"{read} of {need} {name} games for this comparison", "head")
+        own = reader.own_left if reader else 0
+        now = f"First the app reads your own games, {own} left, then these." if own else "The app reads them now, one after the other."
+        words = {"reading": f"{now} The comparison appears here by itself at {need} games and gets more exact until "
+                            f"{real_games.STANDARD_GAMES}.",
                  "match": "The app never reads while you play. It goes on after your match.",
                  "key": "Your Riot key ended. Paste a new one, then the app reads them.",
                  "stopped": "The app reads them from Riot with your key, but reading is stopped right now."}[state]
@@ -210,8 +219,15 @@ class ImprovePage:
         if state in ("key", "stopped"):
             room -= 180
             b.button(x + wide - 20, y + 34, "Paste a new key" if state == "key" else "Start reading", self.start, "gold", anchor="e")
-        b.write(x + 120, y + 52, words, "body", "quiet", room)
-        return y + 104
+        bottom = b.write(x + 120, y + 52, words, "body", "quiet", room)
+        others = reader.only_for_items() if reader else 0
+        if others:
+            bottom = b.write(x + 120, bottom + 10, f"{others:,} of your {reader.games:,} saved games are only for items and matchups. They do not "
+                             "have the CS, vision, objectives and other numbers of every player, so they do not count here.", "small", "quiet",
+                             wide - 150)
+        bottom = max(y + 104, bottom + 20)
+        b.card(x, y, wide, bottom - y, 12, "panel", under=start)
+        return bottom
 
     # ----- What to work on -----
 
