@@ -466,7 +466,7 @@ class Reader(threading.Thread):
         self.sources, self.turn, self.next_request = {}, 0, 0
         self.since = int(time.time()) - DAYS_BACK * 86400
         self.games, self.refused, self.standard = 0, 0, {}
-        self.own_waiting, self.own_seen, self.own_time = deque(), set(), 0
+        self.own_waiting, self.own_seen, self.own_time, self.own_left = deque(), set(), 0, 0
         self.own_name, self.own_id, self.own_area = None, None, None
 
     # ----- For the window -----
@@ -488,6 +488,10 @@ class Reader(threading.Thread):
     def look_again(self):
         """A match just ended. Riot needs a moment until it lists the game."""
         self.own_time = time.time() + 60
+
+    def only_for_items(self):
+        """Saved games without the numbers of every player: an older version of the app read them, or there are enough already."""
+        return max(0, self.games - sum(list(self.standard.values())))
 
     def say(self, text):
         if self.reading.is_set():
@@ -549,9 +553,12 @@ class Reader(threading.Thread):
             self.find_players(source)
 
     def choose(self):
-        """Whose games to read next. First a few of every rank you are compared with, then more of each, then all in turn."""
+        """Whose games to read next. First a few of every rank you are compared with, then more of each, then all in turn.
+
+        The rank you chose for the comparison always comes first, because you are waiting for it.
+        """
         mine = self.my_rank()
-        first = dict.fromkeys(r for r in (mine, rank_above(mine), self.wanted(), *reversed(HIGH_RANKS)) if r)
+        first = dict.fromkeys(r for r in (self.wanted(), mine, rank_above(mine), *reversed(HIGH_RANKS)) if r)
         for enough in (STANDARD_ENOUGH, STANDARD_GAMES):
             for rank in first:
                 if self.standard.get(rank, 0) < enough:
@@ -666,6 +673,8 @@ class Reader(threading.Thread):
             self.own_waiting.clear()
             self.own_time = time.time() + OWN_WAIT
             return True
+        finally:
+            self.own_left = len(self.own_waiting)
 
     def find_own(self):
         """Ask Riot for the list of your games. Your name comes from the open League client and is not saved."""
