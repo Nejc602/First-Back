@@ -119,6 +119,10 @@ class ChampionsPage:
         end = b.button(x, y, "Copy a problem report", self.copy_report, "plain", "copy")
         b.put(end + 14, y + 23, self.report_note or "Something does not work? This tells what went wrong, without names and without your key.",
               "small", "quiet", width=wide - end)
+        y += 46
+        end = b.button(x, y, "See the fireworks", self.app.example_fireworks, "plain", "party")
+        b.put(end + 14, y + 23, "They come by themselves when you reach a new division or a new rank.", "small", "quiet",
+              width=wide - end)
         y += 74
         self.news_at = y - 20
         b.put(x, y, f"New in version {updates.VERSION}", "head")

@@ -2,7 +2,7 @@
 
 Everything shown comes from your own finished games. The tips are our own rules. The targets are what real players of the
 rank above yours reach with the same role and the same type of champion, as soon as enough of their games are read. Until
-then they are our own averages.
+then they are the averages of the players that came with the app.
 """
 
 import ai_score
@@ -256,7 +256,7 @@ COMPARE = (("CS per minute", "farm", "{:.1f}", 1, FARMERS), ("CS after 10 minute
            ("Gold lead over your opponent at minute 15", "lead", "{:+.0f}", 1, None),
            ("CS lead over your opponent at minute 15", "cs_lead", "{:+.0f}", 1, FARMERS),
            ("Levels ahead of your opponent", "level_lead", "{:+.1f}", 1, None),
-           ("1v1 kills minus 1v1 deaths against your opponent", "solo", "{:+.1f}", 1, LANES),
+           ("1v1 kills minus 1v1 deaths", "solo", "{:+.1f}", 1, LANES),
            ("Deaths per game", "deaths_game", "{:.1f}", -1, None), ("Part of the team's kills", "fights", "{:.0%}", 1, None),
            ("Your damage in the team's kills", "kill_work", "{:.0%}", 1, None),
            ("Team fights you were part of", "fight_there", "{:.0%}", 1, None),
@@ -317,9 +317,7 @@ def build_plan(games, champions):
     wins, losses = [g for g in games if g["win"]], [g for g in games if not g["win"]]
     n = len(games)
     topics, strengths, used = [], [], set()
-    standards = ai_score.STANDARDS
-    # Who the targets come from. None means they are our own.
-    real = f"{ai_score.rank_names([standards['above'] or standards['rank']])} players in your role" if standards else None
+    real = f"{ai_score.targets_from()} players in your role"
     aims = {g["id"]: ai_score.target_of(g["role"], g["champion"]).means for g in games}
     role, kind = max(sorted({g["role"] for g in games}), key=[g["role"] for g in games].count), main_type(games)
 
@@ -364,7 +362,7 @@ def build_plan(games, champions):
                             "go back or join your team. Do not stand alone in a side lane that you cannot see.")
         topic("deaths", 10 + per10 * 4, [
             f"You die {deaths:.1f} times per game. " + (compare(lambda g: g["deaths"]) or ""),
-            real and f"{real} die {target('deaths_game', games):.1f} times per game.", when,
+            f"{real} die {target('deaths_game', games):.1f} times per game.", when,
             how and f"In {how['all']} deaths we can check: the enemy jungler was there in {how['jungler']}, three or more enemies in "
                     f"{how['group']}, and one enemy killed you alone in {how['alone']}."],
             [f"{versus(g, champions)}: you died {g['deaths']} times, at {times(g['deaths_at'])}." for g in bad],
@@ -399,14 +397,14 @@ def build_plan(games, champions):
             low = sorted(farmers, key=lambda g: g["farm_min"] - aim(g, "farm"))[:2]
             topic("farm", 6 + gap * 6, [
                 f"You average {average:.1f} CS per minute. " + (compare(lambda g: g["farm_min"]) or ""),
-                real and f"{real} get {target('farm', farmers):.1f}.", drop],
+                f"{real} get {target('farm', farmers):.1f}.", drop],
                   [f"{versus(g, champions)}: {g['farm']} CS in {g['minutes']:.0f} minutes ({g['farm_min']:.1f} per minute). "
                    f"At {aim(g, 'farm'):.1f} per minute you would have had "
                    f"{round((aim(g, 'farm') - g['farm_min']) * g['minutes'])} more." for g in low],
                   round(min(8, average + .7), 1))
         elif gap <= 0:
             strengths.append(f"Farm: {average:.1f} CS per minute on average."
-                             + (f" {real} get {target('farm', farmers):.1f}." if real else ""))
+                             + f" {real} get {target('farm', farmers):.1f}.")
 
     # ----- Lane -----
     lanes = [g for g in games if g["lead"].get("15") and g["role"] in LANES]
@@ -434,8 +432,7 @@ def build_plan(games, champions):
         if kills < wanted * .85:
             low = sorted(starts, key=lambda g: early_kills[g["id"]])[:2]
             topic("early", 6 + (wanted - kills) * 4, [
-                f"You have {kills:.1f} kills and assists before minute {EARLY}. " + (f"{real} have {wanted:.1f}." if real else
-                                                                                   f"A good number is {wanted:.1f}."),
+                f"You have {kills:.1f} kills and assists before minute {EARLY}. {real} have {wanted:.1f}.",
                 compare(lambda g: early_kills.get(g["id"], 0)) if all(g in starts for g in games) else None],
                 [f"{versus(g, champions)}: {review.count(early_kills[g['id']], 'kill or assist', 'kills and assists')} before minute {EARLY}."
                  for g in low],
@@ -453,7 +450,7 @@ def build_plan(games, champions):
             low = sorted(hunts, key=lambda h: (h[1] / h[3], -h[3]))[:2]
             topic("objectives", (8 if role == "Jungle" else 4) + (wanted - there) * 30, [
                 f"You were there for {there:.0%} of all dragons, heralds and Barons in these games. "
-                + (f"{real} are there for {wanted:.0%}." if real else f"A good number is {wanted:.0%}."),
+                + f"{real} are there for {wanted:.0%}.",
                 f"That is {mean(h[1] for h in hunts):.1f} of {mean(h[3] for h in hunts):.1f} per game."],
                 [f"{versus(g, champions)}: you were there for {mine} of {all_} dragons, heralds and Barons." for g, mine, _, all_ in low],
                 max(1, round(mean(h[1] for h in hunts)) + 1))
@@ -467,7 +464,7 @@ def build_plan(games, champions):
         low = sorted(quiet, key=lambda g: g["fights"])[:2]
         topic("fights", 6 + (wanted - fights) * 50, [
             f"You take part in {fights:.0%} of your team's kills. "
-            + (f"{real} take part in {wanted:.0%}." if real else f"A good number is {wanted:.0%} or more."),
+            + f"{real} take part in {wanted:.0%}.",
             f"You were below 40% in {len(quiet)} of {n} games."],
             [f"{versus(g, champions)}: {g['fights']:.0%} of your team's kills ({g['kills']}/{g['deaths']}/{g['assists']})." for g in low],
             min(max(50, round(wanted * 100)), round(fights * 100) + 10))
@@ -482,7 +479,7 @@ def build_plan(games, champions):
             low = sorted(hitters, key=lambda g: g["damage_share"] - aim(g, "damage"))[:2]
             topic("damage", 5 + (wanted - share) * 60, [
                 f"You do {share:.0%} of your team's damage. "
-                + (f"{real} do {wanted:.0%}." if real else f"The goal in your roles is {wanted:.0%}."),
+                + f"{real} do {wanted:.0%}.",
                 compare(lambda g: g["damage_share"] * 100, 0, "%") if len(hitters) == n else None],
                 [f"{versus(g, champions)}: {g['damage_share']:.0%} of the team's damage." for g in low],
                 round(100 * min(wanted, share + .04)))
@@ -495,7 +492,7 @@ def build_plan(games, champions):
         low = sorted(games, key=lambda g: g["vision_min"] / aim(g, "vision"))[:2]
         topic("vision", 5 + (1 - ratio) * 12, [
             f"Your vision score is {mean(g['vision'] for g in games):.0f} per game. " + (compare(lambda g: g["vision"], 0) or ""),
-            real and f"{real} get {mean(aim(g, 'vision') * g['minutes'] for g in games):.0f} in games this long.",
+            f"{real} get {mean(aim(g, 'vision') * g['minutes'] for g in games):.0f} in games this long.",
             f"You use {mean(g['control_wards'] for g in games):.1f} control wards per game."],
             [f"{versus(g, champions)}: vision score {g['vision']} in {g['minutes']:.0f} minutes, {g['control_wards']} control "
              f"ward{'' if g['control_wards'] == 1 else 's'}." for g in low],

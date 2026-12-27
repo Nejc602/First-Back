@@ -38,8 +38,8 @@ FONT_FILE = next((f for f in (FOLDER / "fonts" / "ElMessiri-SemiBold.ttf", FOLDE
 TITLE_FONT, TEXT_FONT, STRONG_FONT = "El Messiri SemiBold", "Segoe UI", "Segoe UI Semibold"
 # Name: (font, height in pixels)
 STYLES = {
-    "hero": (TITLE_FONT, 34), "brand": (TITLE_FONT, 24), "big": (STRONG_FONT, 34), "page": (STRONG_FONT, 21),
-    "number": (STRONG_FONT, 22), "head": (STRONG_FONT, 18), "name": (STRONG_FONT, 17), "strong": (STRONG_FONT, 15),
+    "congrats": (TITLE_FONT, 46), "hero": (TITLE_FONT, 34), "brand": (TITLE_FONT, 24), "big": (STRONG_FONT, 34),
+    "page": (STRONG_FONT, 21), "number": (STRONG_FONT, 22), "head": (STRONG_FONT, 18), "name": (STRONG_FONT, 17), "strong": (STRONG_FONT, 15),
     "body": (TEXT_FONT, 15), "label": (STRONG_FONT, 13),
     "small": (TEXT_FONT, 13), "tiny": (TEXT_FONT, 12), "tiny strong": (STRONG_FONT, 12),
 }

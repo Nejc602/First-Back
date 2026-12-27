@@ -8,6 +8,7 @@ Match history: scores your finished games, with length and LP, and shows what wa
 Progress: a report after every 5 games, what got better and what got worse.
 How to improve: a plan from your games with one goal at a time. The app checks the goal after every game.
 Death map: where, when and by whom you died.
+Fireworks: when you reach a new division or a new rank.
 Reads only from the League client and game on this PC, Riot's Data Dragon, and Riot's match data if you add your own key.
 It never changes anything in League.
 Needs Python 3.9+ and all files of this folder. Nothing else to install. Start this file.
@@ -31,6 +32,7 @@ import ai_score
 import builds
 import champ_select
 import desktop
+import fireworks
 import item_logic
 import kept_games
 import look
@@ -150,6 +152,7 @@ def load_settings():
     settings = {"mains": {role: [] for role in champ_select.ROLES}, "league_folder": None,
                 "read_games": False, "server": "EU West", "learn": next(iter(real_games.RANKS)), "goal": None, "goals_done": [],
                 "compare": None,  # The rank you want to be compared with. None: your own.
+                "celebrated": {},  # Your rank in both queues when the app looked the last time. A higher one gets fireworks.
                 "version": None}  # The version of the app that ran the last time.
     try:
         saved = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
@@ -157,6 +160,7 @@ def load_settings():
             settings["mains"][role] = [str(c) for c in saved.get("mains", {}).get(role, [])]
         settings["league_folder"] = saved.get("league_folder")
         settings["read_games"], settings["version"] = bool(saved.get("read_games")), saved.get("version")
+        settings["celebrated"] = {mode: str(name) for mode, name in (saved.get("celebrated") or {}).items()}
         for key, allowed in (("server", real_games.SERVERS), ("learn", real_games.RANKS), ("compare", real_games.ALL_RANKS)):
             if saved.get(key) in allowed:
                 settings[key] = saved[key]
@@ -288,6 +292,8 @@ class App:
         # The key is not None at first, so the scores are worked out once after every start.
         self.my_rank, self.compared, self.standard_key = real_games.rank_of(match_history.my_tier()), 0, "new"
         self.rank, self.shown_key = match_history.my_rank(), None
+        # {queue: (rank before, rank now, sentence)} of what is not celebrated yet, and the fireworks while they are on the screen.
+        self.promoted, self.moment, self.show = {}, None, None
         self.ranks_read, self.averages = (0, {}), {}
         self.plan_data, self.goal_message = None, (None, "")
         self.progress, self.report_cache = progress.load(), {}
@@ -471,11 +477,13 @@ class App:
         while not self.history_results.empty():
             self.games, self.history_note = self.history_results.get()
             self.rank = match_history.my_rank()
+            self.look_for_promotion()
             if progress.update(self.progress, self.games):
                 progress.save(self.progress)
             self.use_games()
             self.open_review()
             self.refresh()
+        self.celebrate()
         if self.page in ("builds", "improve", "champions"):
             self.pages[self.page].refresh()  # New games are read all the time.
         if (self.updates.state, self.updates.step) != self.update_seen:
@@ -494,11 +502,14 @@ class App:
             if self.settings["read_games"] and real_games.load_key():
                 self.start_reading(real_games.load_key())  # It was running when the app was closed.
         self.game, self.select, self.client, self.problem = result["game"], result["select"], result["client"], result["error"]
+        self.moment = result["moment"]
         phase = "sample" if result["sample"] else "match" if self.game else "select" if self.select else "waiting"
         if phase != self.phase:
             if self.phase == "match":
                 self.rival, self.rival_sure, self.select_seen = None, False, 0  # The next match has another opponent.
             self.phase = phase
+            if self.show and phase in ("select", "match"):
+                self.show.close()  # Now you need the page below.
             if phase == "match":
                 self.go("match")
         if phase == "select":
@@ -549,6 +560,8 @@ class App:
         self.updates.stop.set()
         if self.reader:
             self.reader.close()
+        if self.show:
+            self.show.close()
         self.pictures.close()
         self.root.after_cancel(self.next_look)
         self.root.destroy()
@@ -623,6 +636,57 @@ class App:
                 self.pages["history"].open_game(new[0]["id"])
                 self.go("history")
 
+    # ----- A new division or a new rank -----
+
+    def look_for_promotion(self):
+        """Compare your rank in both queues with the last time, so the app also sees it when you climbed while it was closed."""
+        last, changed = self.settings["celebrated"], False
+        for mode, row in match_history.load_ranks().items():
+            self.promoted.pop(mode, None)
+            now, before = (fireworks.name_of(row[-1]), last.get(mode) or fireworks.came_from(row)) if row else (None, None)
+            if now and before and fireworks.is_higher(now, before):
+                sentence = fireworks.story(before, fireworks.games_it_took(row, before), mode)
+                self.promoted[mode] = before, now, sentence
+            elif now and now != last.get(mode):  # The first time, or a step down.
+                last[mode], changed = now, True
+        if changed:
+            self.save_settings()
+
+    def celebrate(self):
+        """Fireworks for a promotion, once, and only when you have time: not while a match is found, starts or runs."""
+        if not self.promoted or self.show or self.phase != "waiting":
+            return
+        if not (self.moment == "free" or self.moment == "queue" and self.is_used()):
+            return
+        mode, (before, now, sentence) = self.promoted.popitem()
+        self.settings["celebrated"][mode] = now
+        self.save_settings()
+        self.to_front()
+        self.show_fireworks(before, now, sentence)
+
+    def show_fireworks(self, before, now, sentence):
+        def closed():
+            self.show = None
+            self.root.focus_set()
+        if not self.show:
+            self.show = fireworks.Fireworks(self, before, now, sentence, closed)
+
+    def example_fireworks(self):
+        """How it will look when you reach the next division. Only from the button in My champions."""
+        now = self.rank[1] if self.rank else "Gold I"
+        self.show_fireworks(now, fireworks.next_one(now), "Only an example. It comes by itself as soon as you really get there.")
+
+    def is_used(self):
+        """True when this is the window you are working in right now."""
+        return bool(self.root.tk.call("focus"))
+
+    def to_front(self):
+        """Put the window above the others, but do not keep it there. What you type still goes to where you typed before."""
+        if self.root.state() == "iconic":
+            self.root.deiconify()
+        self.root.attributes("-topmost", True)
+        self.root.after(300, lambda: self.root.attributes("-topmost", False))
+
     def history_worker(self):
         """Keeps your finished games up to date in the background, but never during a match."""
         games = [dict(g) for g in self.games]  # This part of the app owns the games. The window gets copies.
@@ -696,13 +760,14 @@ class App:
         try:
             # Not after every single game, only in a few steps, so your scores do not change all the time.
             games = real_games.games_per_rank(real_games.ALL_NUMBERS)
-            ai_score.wait_for((self.my_rank, games.get(self.my_rank, 0), real_games.STANDARD_ENOUGH) if self.my_rank else None)
+            ai_score.wait_for((self.my_rank, games.get(self.my_rank, 0), real_games.STANDARD_ENOUGH)
+                              if self.my_rank and self.settings["read_games"] else None)
             steps = [sum(games.get(rank, 0) >= step for step in (50, 100, 200, 350, 500)) for rank in (self.my_rank, above)]
             key = (self.my_rank, *steps) if steps[0] else None
             if key == self.standard_key:
                 return False
             ai_score.use_standards(real_games.standards(self.my_rank))
-        except real_games.sqlite3.Error as error:  # Our own averages still work.
+        except real_games.sqlite3.Error as error:  # The players that came with the app still work.
             write_error(type(error), error, error.__traceback__)
             return False
         self.standard_key = key
@@ -868,7 +933,8 @@ class App:
         by_number = {c["number"]: key for key, c in champions.items()}
         while not self.stop.is_set():
             self.wake.clear()
-            result = {"info": info, "sample": self.use_sample, "game": None, "select": None, "client": "closed", "error": None}
+            result = {"info": info, "sample": self.use_sample, "game": None, "select": None, "client": "closed", "error": None,
+                      "moment": None}
             try:
                 data = make_sample() if result["sample"] else read_live_game()
                 was_in_match, self.in_match = self.in_match, bool(data) and not result["sample"]
@@ -888,6 +954,8 @@ class App:
                     result["client"], session = champ_select.read_client(self.league_folder)
                     if session:
                         result["select"] = champ_select.parse_session(session, by_number)
+                    elif self.promoted:
+                        result["moment"] = champ_select.moment(self.league_folder) if result["client"] == "open" else "free"
             except Exception as error:  # Show the problem instead of silently stopping.
                 result["error"] = f"{type(error).__name__}: {error}"
             self.results.put(result)

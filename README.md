@@ -16,12 +16,13 @@ The name comes from the first time you go back to base in a match: the moment wh
 - You decide: pick another item, and the app works with your choice.
 
 **After the match**
-- Match history with an AI score from 0 to 100. It looks at 59 numbers in 16 areas: farm, levels and gold against your own opponent, 1v1 kills, team fights, what every death cost, dragons, stolen monsters, towers, vision and more. You are compared with real players of your rank who play the same role and the same type of champion.
+- Match history with an AI score from 0 to 100. It looks at 59 numbers in 16 areas: farm, levels and gold against your own opponent, 1v1 kills, team fights, what every death cost, dragons, stolen monsters, towers, vision and more. You are compared with real players who play the same role and the same type of champion: with 4,400 that came with the app, or with your own rank when you have a Riot key.
 - Plus and minus: every kill, death, tower and big monster with what it was worth for your team, and your team's chance to win minute by minute. So you also see who carried the game.
 - What was good, what was bad and what to improve, with the numbers of your own game.
 - A progress report after every 5 games: what got better and what got worse.
 - How to improve: your biggest problems with examples, clear steps and one goal at a time.
 - A map of where and when you die.
+- Fireworks when you reach a new division or a new rank.
 
 ## Get it (Windows)
 
@@ -54,7 +55,10 @@ If Smart App Control blocks the installer, or if you want to change the code: in
 
 ## New versions
 
-Every change on the main branch is put together by GitHub and checked on a clean Windows PC: it is installed, started, updated and removed like a friend would do it ([installer/check.py](installer/check.py)). When `VERSION` in `updates.py` has a new number, that version is sent out, and every First Back offers the update.
+1. Change the files. For a new version, raise `VERSION` in `updates.py` and write `NEWS`.
+2. Double-click `upload.cmd`. It shows what is different, and puts the folder on GitHub ([installer/upload.py](installer/upload.py)).
+3. GitHub puts everything together and checks it on a clean Windows PC: it is installed, started, updated and removed like a friend would do it ([installer/check.py](installer/check.py)).
+4. When all of that worked and the number is new, that version is sent out, and every First Back offers the update.
 
 ## Fonts and icons
 

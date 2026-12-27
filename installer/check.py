@@ -15,6 +15,7 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -222,6 +223,7 @@ def check_out():
         with urllib.request.urlopen(link + "update.json", timeout=30) as reply:
             return json.load(reply) == newest
     wait(is_out, 120, "GitHub shows the new version")
+    shutil.rmtree(HOME, ignore_errors=True)  # A PC that never had First Back.
     built = SETUP.read_bytes()
     with urllib.request.urlopen(link + "First-Back-Setup.exe", timeout=120) as reply:
         assert reply.read() == built, "The public link gives another file."

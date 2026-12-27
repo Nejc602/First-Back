@@ -335,7 +335,7 @@ class HistoryPage:
 
     def numbers(self, b, x, y, wide, g):
         """All numbers behind the AI score in cards, one for every area."""
-        who = f"the average of {g['group']}" if g.get("group") else "our own average, until enough real games are read"
+        who = f"the average of {g['group']}" if g.get("group") else "our own average"
         found = ai_score.details(g, PEOPLE)
         total = sum(len(numbers) for _, _, _, numbers in found)
         y = b.write(x, y, f"{total} numbers in {len(found)} areas make the AI score of {g['score']}. Usual is {who}. The last column says how many of "

@@ -2,7 +2,7 @@
 
 What an event is worth is how much it changed the chance to win. That was measured in public data: 24,912 ranked games with the
 gold, XP, towers and objectives of both teams every two minutes, brought to the level of 12,000 ranked games of patches 26.23 and
-26.24. An event counts more in a close game and less when the game is decided anyway.
+26.24. Then it was checked with 942 games that the app has read itself (SURE). An event counts more in a close game and less when the game is decided anyway.
 A kill is shared by everyone who took part: half by who did the damage, the rest for the last hit and for being there.
 Vision, crowd control and healing have no moment of their own, so they are not in here. ai_score.py counts them.
 """
@@ -23,6 +23,8 @@ WORTH = {
     "outer": (0, .01, .055, .07, .07, .05, .04), "inner": (0, .03, .08, .08, .08, .1, .13), "base": (.15, .15, .28, .48, .57, .65, .58),
     "nexus": (.15,) * 7, "inhibitor": (.24, .24, .36, .3, .33, .37, .5), "dragon": (.29, .27, .28, .28, .255, .25, .16),
     "soul": (.35,) * 7, "elder": (.6,) * 7, "baron": (.5,) * 7, "fresh": (0, .007, .036, .072, .126, .177, .263)}
+# How sure a lead is in games of patch 26.24, next to the table above. Late in the game comebacks are more common now.
+SURE = (1.04, 1, .92, .81, .75, .73, .6)
 TODAY = .9  # In today's games a lead is worth a little less than in the measured ones.
 DECIDED = 2.2  # From about 90 % on, a game counts as decided, and events do not lose more of their worth.
 BARON_TIME, ELDER_TIME, INHIBITOR_TIME, FRESH = 180, 150, 300, 120  # Seconds.
@@ -37,7 +39,11 @@ CS_GOLD, CS_XP = .021, .02  # One minion or jungle monster, in thousands.
 
 def worth(part, minute):
     """How much one of these counts at this minute."""
-    values = WORTH[part]
+    return at_minute(WORTH[part], minute) * at_minute(SURE, minute)
+
+
+def at_minute(values, minute):
+    """The value for this minute, when there is one for each of MINUTES."""
     if minute <= MINUTES[0]:
         return values[0]
     for (a, one), (b, two) in zip(zip(MINUTES, values), zip(MINUTES[1:], values[1:])):
@@ -224,10 +230,10 @@ class Story:
         if team not in (100, 200):
             return
         there = {n for n in there if self.side(n) == team}
-        more = MONSTER_WORTH[kind]
+        more = MONSTER_WORTH[kind] * at_minute(SURE, at / 60)
         soul = kind == "dragons" and self.things[team]["dragon"] == 3
         if soul:
-            more = MONSTER_WORTH["soul"]
+            more = MONSTER_WORTH["soul"] * at_minute(SURE, at / 60)
         parts = {n: (1 - SECURED) / len(there) + (SECURED if n == event.get("killerId") else 0) for n in there}
         whole = sum(parts.values())
         self.add(at, "monster", team, more, {n: part / whole for n, part in parts.items()} if whole else {}, what=kind, soul=soul,

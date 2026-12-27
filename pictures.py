@@ -30,7 +30,7 @@ SMALL_RUNES = {"Adaptive force": "AdaptiveForce", "Attack speed": "AttackSpeed",
                "Health": "HealthPlus", "Scaling health": "HealthScaling", "Tenacity and slow resist": "Tenacity"}
 RANKS = {"grandmaster": "GrandMaster"}  # The others are written like their name.
 ART_NAMES = {"Fiddlesticks": "FiddleSticks"}  # Riot wrote this one differently.
-CROP = {"champion": 7, "rank": 90}  # Riot's pictures have a dark or empty edge of this many pixels.
+CROP = {"champion": 7}  # Riot's pictures have a dark edge of this many pixels.
 SMALL = "small 1"  # The folder for the small sizes. Raise the number when they are made in a different way.
 LOADERS = 4
 TRY_AGAIN = 60  # Seconds until a picture that could not be loaded is tried again.
@@ -147,9 +147,23 @@ def join(width, height, channels, alpha):
     return look.png(width, height, bytes(pixels))
 
 
-def small_picture(data, width, height, radius, cut=0, darker=None):
+def emblem_only(width, height, channels):
+    """Rank emblems have an empty edge, and it is different for every rank. Returns the square with the whole emblem in its middle."""
+    def seen(lines):
+        there = [n for n, line in enumerate(lines) if max(line) > 12]
+        return (there[0], there[-1] + 1) if there else (0, len(lines))
+    alpha = channels[3]
+    across, down = seen([alpha[x::width] for x in range(width)]), seen([alpha[y * width:(y + 1) * width] for y in range(height)])
+    size = min(width, height, max(across[1] - across[0], down[1] - down[0]) + 8)
+    left, top = (max(0, min(whole - size, (first + last - size) // 2)) for (first, last), whole in ((across, width), (down, height)))
+    return size, size, [b"".join(c[y * width + left:y * width + left + size] for y in range(top, top + size)) for c in channels]
+
+
+def small_picture(data, width, height, radius, cut=0, darker=None, emblem=False):
     """A PNG in the wanted size with round corners. darker is (color, share)."""
     old_width, old_height, channels = open_png(data)
+    if emblem and len(channels) > 3:
+        old_width, old_height, channels = emblem_only(old_width, old_height, channels)
     done = [resize(c, old_width, old_height, width, height, cut) for c in channels[:3]]
     if darker:
         done = darken(done, *darker)
@@ -230,6 +244,11 @@ class Pictures:
         self.ask(key)
         return None
 
+    def forget(self, canvas):
+        """This canvas is closed for good, so a picture that is still on its way must not be put into it."""
+        for places in self.waiting.values():
+            places[:] = [place for place in places if place[0] is not canvas]
+
     def ask(self, key):
         """Load this picture in the background, once."""
         if self.patch and key not in self.asked and not self.closed:
@@ -276,7 +295,8 @@ class Pictures:
             return None
         folder = FOLDER / self.patch
         short = places[0].rsplit("/", 1)[-1][:-4]
-        small = folder / SMALL / f"{kind}_{short}_{width}x{height}_{round(radius)}{'_dark' if dark else ''}.png"
+        name = "emblem" if kind == "rank" else kind
+        small = folder / SMALL / f"{name}_{short}_{width}x{height}_{round(radius)}{'_dark' if dark else ''}.png"
         if small.exists():
             return small.read_bytes()
         original = folder / places[0]
@@ -290,7 +310,7 @@ class Pictures:
                 made = fading_art(data, width, height)
             else:
                 darker = ("back", .55) if dark else ("back", .45) if kind == "map" else None
-                made = small_picture(data, width, height, radius, CROP.get(kind, 0), darker)
+                made = small_picture(data, width, height, radius, CROP.get(kind, 0), darker, kind == "rank")
         write(small, made)
         return made
 

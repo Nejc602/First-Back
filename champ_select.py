@@ -20,6 +20,7 @@ from item_logic import AD_SHARE, BIG_HEALERS, HEALERS, HEAVY_CC, OWN_AD_SHARE, S
 
 ROLES = ("Top", "Jungle", "Mid", "Bot", "Support")
 CLIENT_ROLES = {"top": "Top", "jungle": "Jungle", "middle": "Mid", "bottom": "Bot", "utility": "Support"}
+FREE = {"None", "Lobby", "WaitingForStats", "PreEndOfGame", "EndOfGame", "TerminatedInError"}  # What the client calls it.
 
 # ---------- Talking to the League client ----------
 
@@ -78,6 +79,15 @@ def read_client(folder=None):
     except (OSError, ValueError):
         return "closed", None
     return ("select", session) if session.get("myTeam") else ("open", None)
+
+
+def moment(folder=None):
+    """What the open client is doing: "free", "queue" while it looks for a match, or "busy" when a match was found, starts or runs."""
+    try:
+        doing = client_get(client_login(folder), "/lol-gameflow/v1/gameflow-phase")
+    except (OSError, ValueError, TypeError):
+        return "busy"  # Not known. It is asked again in a few seconds.
+    return "queue" if doing == "Matchmaking" else "free" if doing in FREE else "busy"
 
 
 def parse_session(session, by_number):

@@ -24,7 +24,7 @@ SAVE_FILE = Path(__file__).resolve().parent / "match_history.json"
 PROBLEM_FILE = Path(__file__).resolve().parent / "match_history_problem.json"
 RANK_FILE = Path(__file__).resolve().parent / "rank_history.json"
 SAVE_FORMAT = 1
-DETAIL = 7  # Games saved with less detail are read again while the client still has them.
+DETAIL = 8  # Games saved with less detail are read again while the client still has them.
 KEEP_GAMES = 200
 LIST_PATH = "/lol-match-history/v1/products/lol/current-summoner/matches?begIndex=0&endIndex=20"
 GAME_PATH = "/lol-match-history/v1/games/{}"

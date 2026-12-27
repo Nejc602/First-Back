@@ -246,7 +246,7 @@ def review(game, champions):
     role, kind = game["role"] or "Mid", ai_score.type_of(game["champion"])
     areas = {area: (percent, weight) for area, percent, weight in ai_score.areas_in(game) if weight >= YOUR_JOB}
     group = ai_score.group_of(role, game["champion"], game["aram"])
-    target = ai_score.target_of(role, game["champion"]) if game["role"] else group  # One rank above you, or our own averages.
+    target = ai_score.target_of(role, game["champion"]) if game["role"] else group  # One rank above you, or the ones that came with the app.
     mine = my_numbers(game)
     me = my_row(game)
     mine.update({part: me[part] for part in ("plus", "minus") if me.get(part) is not None})

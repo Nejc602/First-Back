@@ -1,5 +1,6 @@
 """How to improve: your goal, you next to real players, and what to work on, with numbers, examples and steps."""
 
+import ai_score
 import match_coach
 import real_games
 from death_map import TIMES
@@ -157,11 +158,10 @@ class ImprovePage:
         b.put(x, y + 38, "Choose the rank you want to be compared with.", "body", "quiet")
         y = self.ranks(b, x, y + 54, wide, rank) + 18
         average = rank and app.average_player(rank, role)
-        if average:
-            y = self.table(b, x, y, wide, role, own, average)
-        elif rank:
-            y = self.missing(b, x, y, wide, rank)
-        return y + 36
+        if not average:  # The players that came with the app are always there.
+            y = self.missing(b, x, y, wide, rank) + 22 if rank else y
+            average = ai_score.saved_player(role)
+        return self.table(b, x, y, wide, role, own, average) + 36
 
     def ranks(self, b, x, y, wide, chosen):
         """All ranks with their emblems."""
@@ -184,16 +184,15 @@ class ImprovePage:
 
     def table(self, b, x, y, wide, role, own, average):
         """Every number on its own line. The further right, the better."""
-        rank = short(average["rank"])
-        columns = (x + wide - 100, x + wide)
+        rank, columns = short(average["rank"]), (x + wide - 100, x + wide)
         b.put(x, y + 14, f"{role}: your last {len(own)} games next to {2 * average['games']} {rank} players from {average['games']} ranked games.",
               "body", "text")
         b.put(x, y + 34, "The further right, the better.", "body", "quiet")
-        for head, place, color, size in (("You", columns[0], "text", 4.5), (rank, columns[1], "gold", 2)):
+        for head, place, color, size in (("You", columns[0], "text", 4.5), (rank if len(rank) < 10 else "They", columns[1], "gold", 2)):
             end = b.put(place, y + 34, head, "strong", color, "e")
             b.card(end - 16, y + 24, 9, 9, size, color)
         y += 50
-        track, long = x + 290, columns[0] - 76 - (x + 290)
+        track, long = x + 304, columns[0] - 76 - (x + 304)
         for name, mine, real, state, better in match_coach.compare_with(own, average):
             color = {"good": "win", "bad": "loss"}[state]
             b.line(x, y, x + wide, y)
@@ -216,15 +215,19 @@ class ImprovePage:
         own = reader.own_left if reader else 0
         now = self.problem() or (f"First the app reads your own games, {own} left, then these." if own else
                                  "The app reads them now, one after the other.")
-        words = {"reading": f"{now} The comparison appears here by itself at {need} games and gets more exact until "
+        if state == "stopped" and not real_games.load_key():
+            state = "none"
+        words = {"none": "To choose a rank you need your own free Riot key. The Builds page shows you how to get it.",
+                 "reading": f"{now} The comparison appears here by itself at {need} games and gets more exact until "
                             f"{real_games.STANDARD_GAMES}.",
                  "match": "The app never reads while you play. It goes on after your match.",
                  "key": "Your Riot key ended. Paste a new one, then the app reads them.",
                  "stopped": "The app reads them from Riot with your key, but reading is stopped right now."}[state]
         room = wide - 150
-        if state in ("key", "stopped"):
+        if state in ("key", "stopped", "none"):
             room -= 180
-            b.button(x + wide - 20, y + 34, "Paste a new key" if state == "key" else "Start reading", self.start, "gold", anchor="e")
+            b.button(x + wide - 20, y + 34, {"key": "Paste a new key", "stopped": "Start reading", "none": "Show me"}[state], self.start, "gold",
+                     anchor="e")
         bottom = b.write(x + 120, y + 52, words, "body", "quiet", room)
         others = reader.only_for_items() if reader else 0
         if others:

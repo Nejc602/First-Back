@@ -21,11 +21,12 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-VERSION = "1.0"
+VERSION = "1.1"
 NEWS = (
-    "First Back installs with one file. Python is not needed any more.",
-    "A gold button in the menu tells you about a new version. One click, and the app starts again with it.",
-    "The AI score looks at 59 numbers in 16 areas. Every kill, death, tower and dragon gets plus or minus points.",
+    "Fireworks when you reach a new division or a new rank. You can see them in My champions, under Settings.",
+    "The AI score compares you with 4,400 real Platinum and Emerald players, also when you have no Riot key.",
+    "How to improve shows your numbers next to theirs, also without a key.",
+    "The chance to win fits today's games better, above all after minute 20. It was checked with 942 games of patch 26.24.",
 )
 
 PAGE = "https://github.com/Nejc602/First-Back/releases"
