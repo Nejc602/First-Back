@@ -36,8 +36,10 @@ import kept_games
 import look
 import match_coach
 import match_history
+import pictures
 import progress
 import real_games
+import updates
 from death_map import DeathMapPage
 from look import COLORS
 from page_builds import BuildsPage
@@ -47,8 +49,7 @@ from page_improve import ImprovePage
 from page_match import MatchPage
 from page_progress import ProgressPage
 from page_select import SelectPage
-from parts import Board
-from pictures import Pictures
+from parts import BUTTONS, Board
 from samples import make_sample, sample_history
 
 LIVE_URL = "https://127.0.0.1:2999/liveclientdata/allgamedata"
@@ -62,6 +63,7 @@ AFTER_MATCH = (120, 10)  # In the first 120 seconds after a match, look for its 
 CACHE_FORMAT = 7
 MAPS = {11: "Summoner's Rift", 12: "ARAM"}
 MENU = 218  # How wide the menu on the left is.
+LOADING = "Loading your games..."
 
 # The game uses its own certificate that Windows does not know.
 # This relaxed setting is used only for the address on this PC, never the internet.
@@ -147,13 +149,14 @@ def load_data():
 def load_settings():
     settings = {"mains": {role: [] for role in champ_select.ROLES}, "league_folder": None,
                 "read_games": False, "server": "EU West", "learn": next(iter(real_games.RANKS)), "goal": None, "goals_done": [],
-                "compare": None}  # The rank you want to be compared with. None: your own.
+                "compare": None,  # The rank you want to be compared with. None: your own.
+                "version": None}  # The version of the app that ran the last time.
     try:
         saved = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
         for role in champ_select.ROLES:
             settings["mains"][role] = [str(c) for c in saved.get("mains", {}).get(role, [])]
         settings["league_folder"] = saved.get("league_folder")
-        settings["read_games"] = bool(saved.get("read_games"))
+        settings["read_games"], settings["version"] = bool(saved.get("read_games")), saved.get("version")
         for key, allowed in (("server", real_games.SERVERS), ("learn", real_games.RANKS), ("compare", real_games.ALL_RANKS)):
             if saved.get(key) in allowed:
                 settings[key] = saved[key]
@@ -264,8 +267,8 @@ class App:
         root.title(desktop.TITLE)
         desktop.show_icon(root)
         room = root.winfo_screenheight() - 90  # Without the title bar and the Windows taskbar.
-        wide = min(1360, root.winfo_screenwidth() - 30)
-        root.geometry(f"{wide}x{min(940, room)}")
+        wide, high = min(1360, root.winfo_screenwidth() - 30), min(940, room)
+        root.geometry(f"{wide}x{high}+{(root.winfo_screenwidth() - wide) // 2}+{max(0, (room - high) // 2)}")
         root.minsize(min(1200, wide), min(740, room))
         look.dress(root)
 
@@ -279,7 +282,7 @@ class App:
         self.select_number, self.select_seen, self.played_cache = None, 0, None
         self.building, self.last_time, self.lane_level, self.match_end = None, 0, None, 0
         self.games, self.shown_games, self.version = match_history.load_games(), [], 0
-        self.history_results, self.history_wake, self.history_note = queue.Queue(), threading.Event(), "Loading your games..."
+        self.history_results, self.history_wake, self.history_note = queue.Queue(), threading.Event(), LOADING
         self.own_found, self.ids_before, self.lane_cache = queue.Queue(), None, {}
         self.steals, self.last_steals = [], (0, [])  # Seconds of the running match, and of the one that just ended.
         # The key is not None at first, so the scores are worked out once after every start.
@@ -289,9 +292,14 @@ class App:
         self.plan_data, self.goal_message = None, (None, "")
         self.progress, self.report_cache = progress.load(), {}
         self.reader, self.real_cache = None, {}
+        self.updates, self.update_seen = updates.Updates(write_error), (None, "")
+        self.updated = self.settings["version"] not in (None, updates.VERSION)  # Then the menu says what is new.
+        if self.settings["version"] != updates.VERSION:
+            self.settings["version"] = updates.VERSION
+            self.save_settings()
 
         self.shapes = look.Shapes(root)
-        self.pictures = Pictures(root, self.shapes)
+        self.pictures = pictures.Pictures(root, self.shapes)
         self.menu = Board(root, self, self.paint_menu, back="side")
         self.menu.config(width=MENU)
         self.menu.pack_propagate(False)
@@ -337,7 +345,7 @@ class App:
         self.pages[self.page].refresh()
         self.menu.show((self.page, self.client, self.phase, self.problem, self.rank, self.version, self.use_sample,
                         repr(self.settings["goal"]), self.goal_now(), self.info and self.info["patch"], self.key_ended(),
-                        self.reader and (self.reader.games, self.reader.reading.is_set()), self.new_report()))
+                        self.reader and (self.reader.games, self.reader.reading.is_set()), self.new_report(), self.update_button()[0]))
 
     def missing(self, board):
         """What a page shows as long as the game data is not here. Returns None when it is."""
@@ -390,6 +398,14 @@ class App:
                    tip="Free keys end after 24 hours. Click here to paste a new one.")
         y -= 56
         b.switch(20, y, "Sample match", self.use_sample, self.toggle_sample)
+        text, command, tip = self.update_button()
+        if text:
+            y -= 52
+            gold = command and self.updates.state
+            fill, lit, color = BUTTONS["gold" if gold else "plain"]
+            b.button_card(12, y, MENU - 24, 38, text, command, 8, fill, lit=lit if command else fill, tip=tip)
+            b.icon(26, y + 11, "update" if self.updates.state else "news", color if gold else "gold", 16)
+            b.put(50, y + 24, text, "strong", color)
 
         goal = self.settings["goal"]
         if goal and y - 118 > top:
@@ -422,6 +438,28 @@ class App:
                 b.bar(MENU - 80, y + 41, 56, 6, points / 100, "gold")
             b.area(12, y, MENU - 12, y + 66, "Your rank", lambda: self.go("history"), tip=f"{mode}: {name}, {points} LP")
 
+    # ----- New versions of the app -----
+
+    def update_button(self):
+        """(text, what a click does, tip) for the button in the menu. The text is None when there is nothing to say."""
+        now = self.updates
+        if now.state in ("working", "done"):
+            return f"{now.step}...", None, "The app starts again by itself. Your games and settings stay."
+        if now.state and self.phase != "match":  # Never in the middle of a match.
+            news = "\n".join(f"\u2022 {text}" for text in now.found["news"])
+            return f"Update to {now.found['version']}", now.install, now.note or f"New in {now.found['version']}:\n{news}"
+        if self.updated and not now.state:
+            return f"New in {updates.VERSION}", self.show_news, "See what is new in this version."
+        return None, None, None
+
+    def show_news(self):
+        self.updated = False
+        self.go("champions")
+        self.pages["champions"].show_news()
+
+    def problem_report(self):
+        return desktop.problem_report(LOG_FILE, updates.VERSION, self.root.tk.call("info", "patchlevel"))
+
     # ----- Results from the background -----
 
     def show_results(self):
@@ -438,9 +476,14 @@ class App:
             self.use_games()
             self.open_review()
             self.refresh()
-        if self.page in ("builds", "improve"):
+        if self.page in ("builds", "improve", "champions"):
             self.pages[self.page].refresh()  # New games are read all the time.
+        if (self.updates.state, self.updates.step) != self.update_seen:
+            self.update_seen = self.updates.state, self.updates.step
+            self.refresh()
         self.next_look = self.root.after(200, self.show_results)
+        if self.updates.state == "done":
+            self.close()  # main() starts the new version.
 
     def draw(self, result):
         """Take over what the background found, and show it."""
@@ -503,6 +546,7 @@ class App:
         self.stop.set()
         self.wake.set()
         self.history_wake.set()
+        self.updates.stop.set()
         if self.reader:
             self.reader.close()
         self.pictures.close()
@@ -873,12 +917,63 @@ class App:
         return game
 
 
-if __name__ == "__main__":
+# ---------- Start ----------
+
+def try_out(real_folder):
+    """A new version shows that it works on this PC before it replaces the old one: it opens every page once, and nobody sees it.
+
+    It runs in its own folder with a copy of the games. The pictures come from the real folder, and none are downloaded.
+    Returns 0 when everything went well.
+    """
+    def nothing(url):
+        raise OSError("no downloads now")
+
+    pictures.FOLDER, pictures.download = Path(real_folder) / "pictures", nothing
+    window = tk.Tk()
+    window.withdraw()
+    log = start_error_log(window)
+    app = App(window)
+    if desktop.WINDOWS:
+        window.attributes("-alpha", 0, "-toolwindow", True)
+    window.deiconify()
+    end = time.time() + 30
+    while time.time() < end and not (app.champions and app.history_note != LOADING):  # The background has to work too.
+        window.update()
+        time.sleep(.01)
+    for name in [*app.pages, "select"]:
+        app.go(name)
+        for _ in range(20):
+            window.update()
+            time.sleep(.01)
+    app.close()
+    if log:
+        log.close()
+    return int("Traceback" in LOG_FILE.read_text(encoding="utf-8"))
+
+
+def main():
+    if "--try" in sys.argv:
+        sys.exit(try_out(sys.argv[-1]))
     if desktop.already_open():
         print("The app is open already.")
-        sys.exit()
+        return
     desktop.own_program()
     window = tk.Tk()
-    error_log = start_error_log(window)
-    App(window)
+    log = start_error_log(window)
+    try:
+        app = App(window)
+    except Exception as error:
+        write_error(type(error), error, error.__traceback__)
+        desktop.tell(f"First Back could not start.\n\n{type(error).__name__}: {error}\n\n"
+                     f"Install it again, your games stay: {updates.PAGE}/latest")
+        sys.exit(1)
+    app.updates.begin()
     window.mainloop()
+    if log:
+        log.close()
+    if app.updates.state == "done":
+        updates.start_again()
+
+
+if __name__ == "__main__":
+    main()

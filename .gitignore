@@ -24,3 +24,7 @@ Thumbs.db
 # The app under its old name
 league_helper.py
 league_helper.ico
+
+# Made while the app updates itself or is put together
+update/
+out/

@@ -1,9 +1,10 @@
 """Makes the app feel like a normal Windows program.
 
 Only one window at a time, its own icon in the taskbar, and an icon on the desktop that starts the app without VS Code
-and without a black terminal window.
+and without a black terminal window. Also a text about problems that can be sent to somebody.
 """
 
+import platform
 import subprocess
 import sys
 import threading
@@ -41,6 +42,7 @@ def own_program():
         try:
             import ctypes
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("First.Back")
+            ctypes.windll.kernel32.CreateMutexW(None, False, "First.Back")  # So the uninstaller sees that the app is open.
         except (AttributeError, OSError):
             pass  # The taskbar then shows the icon of Python.
 
@@ -77,6 +79,29 @@ def rename_icon():
     """The app had another name before. Its icon on the desktop gets the new one, in the background."""
     if WINDOWS:
         threading.Thread(target=put_on_desktop, args=(True,), daemon=True).start()
+
+
+def problem_report(log, version, tk_version):
+    """What somebody needs to know to fix a problem: the versions and the end of the error log. Without names and without the key."""
+    try:
+        told = log.read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        told = ""
+    starts = [part for part in ("\n" + told).split("\nStarted ") if part.strip()]
+    told = "\n".join(f"Started {part.strip()}" for part in starts[-3:])[-6000:] or "Nothing was written."
+    home = str(Path.home())
+    return (f"{TITLE} {version}, {platform.system()} {platform.release()} ({platform.version()}), Python {platform.python_version()}, "
+            f"Tk {tk_version}\n\n{told}").replace(home, "~").replace(home.replace("\\", "/"), "~")
+
+
+def tell(text):
+    """A small Windows message for the case that the window itself cannot open."""
+    if WINDOWS:
+        try:
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(None, text, TITLE, 0x10)
+        except (AttributeError, OSError):
+            pass
 
 
 def put_on_desktop(rename=False):

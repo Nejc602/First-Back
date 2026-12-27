@@ -23,14 +23,18 @@ The name comes from the first time you go back to base in a match: the moment wh
 - How to improve: your biggest problems with examples, clear steps and one goal at a time.
 - A map of where and when you die.
 
-## Start it (Windows)
+## Get it (Windows)
 
-1. Install [Python](https://www.python.org/downloads/) 3.9 or newer.
-2. Download this repository (green **Code** button, then **Download ZIP**) and unpack it.
-3. Start `first_back.py`. Nothing else has to be installed.
-4. In **My champions**, choose the champions you play. At the bottom of that page you can also put an icon on your desktop.
+1. Download **[First-Back-Setup.exe](https://github.com/Nejc602/First-Back/releases/latest/download/First-Back-Setup.exe)** and open it.
+2. Windows may say "Windows protected your PC", because it does not know the file. Click **More info**, then **Run anyway**.
+3. Click **Install**. First Back opens, and from now on there is an icon on your desktop.
+4. In **My champions**, choose the champions you play.
+
+You do not need Python or anything else. When there is a new version, a gold **Update** button appears in the menu. Click it, and First Back starts again with the new version. Your games and settings stay.
 
 **Optional: learn from real ranked games.** The app can read ranked games from Riot to compare you with real players and to see what they build. For this you need your own free key from [developer.riotgames.com](https://developer.riotgames.com). Paste it on the **Builds** page. It is saved only on your PC, in `riot_key.txt`. Never share that file.
+
+**Something does not work?** Click **Copy a problem report** at the bottom of **My champions** and send it to the person who gave you the app. There are no names and no key in it.
 
 ## What it does not do
 
@@ -42,7 +46,15 @@ It only uses Riot's official APIs, the data of your own League client, and Data 
 
 ## Your files
 
-Your games, your settings and your key stay in the folder of the app. The `.gitignore` keeps them out of this repository. What Riot told about your own games is kept in the folder `games`, about 40 KB for each one, without the names of other players. So a new version of the app can score them again without reading them again.
+Your games, your settings and your key stay on your PC, in the folder of the app (`%LOCALAPPDATA%\Programs\First Back\app` when you used the installer). The `.gitignore` keeps them out of this repository. What Riot told about your own games is kept in the folder `games`, about 40 KB for each one, without the names of other players. So a new version of the app can score them again without reading them again.
+
+## Without the installer
+
+If Smart App Control blocks the installer, or if you want to change the code: install [Python](https://www.python.org/downloads/) 3.9 or newer, download this repository (green **Code** button, then **Download ZIP**), unpack it, and start `first_back.py`. Updates work the same way.
+
+## New versions
+
+Every change on the main branch is put together by GitHub and checked on a clean Windows PC: it is installed, started, updated and removed like a friend would do it ([installer/check.py](installer/check.py)). When `VERSION` in `updates.py` has a new number, that version is sent out, and every First Back offers the update.
 
 ## Fonts and icons
 

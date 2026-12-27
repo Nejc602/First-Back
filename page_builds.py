@@ -150,10 +150,11 @@ class BuildsPage:
         if self.open:
             if note:
                 bottom = b.write(x + 42, y + 44, note, "small", color, wide - 80) + 10
-            bottom = b.write(x + 20, bottom + 4, "The app reads ranked games from Riot: first your own games, then games of your rank, the rank above, "
-                             "Diamond and Master+ to compare you with. After that it goes on with all of them in turn. The items are "
-                             "learned from the rank you choose here. It needs your own free key, which stays on this PC. It never "
-                             "reads while you play. Let it run in the background.", "small", "text", wide - 40) + 16
+            bottom = b.write(x + 20, bottom + 4, "You do not need this, the app also works without it. With your own free key it reads ranked games from "
+                             "Riot: first your own games, then games of your rank, the rank above, Diamond and Master+ to compare you with. "
+                             "After that it goes on with all of them in turn. The items are learned from the rank you choose here. The key "
+                             "stays on this PC. The app never reads while you play. Let it run in the background.", "small", "text",
+                             wide - 40) + 16
             b.button(x + 20, bottom, "1. Get a key", lambda: webbrowser.open(KEY_PAGE), "plain", "key")
             b.put(x + 172, bottom + 23, "2. Paste it", "strong", "quiet")
             self.key_field.place(x + 262, bottom, 380)
