@@ -1,6 +1,9 @@
-"""My champions: which champions you play in each role. Also a few settings and what this app is."""
+"""My champions: which champions you play in each role. Also a few settings, what is new, and what this app is."""
+
+import threading
 
 import desktop
+import updates
 from champ_select import ROLES
 from champion_grid import ChampionGrid, plays
 from parts import MARGIN, Board
@@ -15,14 +18,16 @@ class ChampionsPage:
     title, icon = "My champions", "champions"
 
     def __init__(self, app):
-        self.app, self.note = app, ""
+        self.app, self.note, self.update_note, self.report_note = app, "", "", ""
+        self.news_at = 0
         most = max(ROLES, key=lambda r: len(app.settings["mains"][r]))
         self.role = most if app.settings["mains"][most] else "Mid"
         self.board = Board(app.stage, app, self.paint)
         self.grid = ChampionGrid(self.board, app, self.click)
 
     def refresh(self):
-        self.board.show((self.role, repr(self.app.settings["mains"]), self.note, self.app.league_folder, len(self.app.champions)))
+        self.board.show((self.role, repr(self.app.settings["mains"]), self.note, self.update_note, self.report_note,
+                         self.app.league_folder, len(self.app.champions)))
 
     def escape(self):
         self.grid.field.set("")
@@ -50,6 +55,22 @@ class ChampionsPage:
         self.app.root.update_idletasks()
         self.note = desktop.put_on_desktop()
         self.refresh()
+
+    def look_for_update(self):
+        def look():
+            self.update_note = self.app.updates.look()  # The window draws the page again by itself.
+        self.update_note = "Asking GitHub..."
+        self.refresh()
+        threading.Thread(target=look, daemon=True).start()
+
+    def copy_report(self):
+        self.app.root.clipboard_clear()
+        self.app.root.clipboard_append(self.app.problem_report())
+        self.report_note = "Copied. Now paste it into a message to the person who gave you the app."
+        self.refresh()
+
+    def show_news(self):
+        self.board.go_to(self.news_at - 20)
 
     def paint(self, b):
         app = self.app
@@ -90,6 +111,21 @@ class ChampionsPage:
         end = b.button(x, y, "Choose the League folder", self.app.choose_folder, "plain", "folder")
         b.put(end + 14, y + 23, self.app.league_folder or "Found automatically. Only needed when the app does not see League.", "small",
               "quiet", width=wide - end)
-        y += 66
+        y += 46
+        end = b.button(x, y, "Look for an update", self.look_for_update, "plain", "update")
+        b.put(end + 14, y + 23, self.update_note or f"You have version {updates.VERSION}. The app looks for a new one by itself.", "small",
+              "quiet", width=wide - end)
+        y += 46
+        end = b.button(x, y, "Copy a problem report", self.copy_report, "plain", "copy")
+        b.put(end + 14, y + 23, self.report_note or "Something does not work? This tells what went wrong, without names and without your key.",
+              "small", "quiet", width=wide - end)
+        y += 74
+        self.news_at = y - 20
+        b.put(x, y, f"New in version {updates.VERSION}", "head")
+        y += 14
+        for text in updates.NEWS:
+            b.icon(x, y + 2, "check", "win", 16)
+            y = b.write(x + 26, y, text, "body", "text", min(wide, 820) - 26) + 8
+        y += 36
         b.put(x, y, "About", "head")
         return b.write(x, y + 10, ABOUT, "small", "quiet", min(wide, 820)) + MARGIN

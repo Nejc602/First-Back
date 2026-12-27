@@ -1,0 +1,105 @@
+# Every change on the main branch is put together and checked on a clean Windows PC.
+# When updates.py has a new version number, that version goes out: it gets an installer, and every First Back offers the update.
+# On the branch "windows-build" nothing goes out. There it makes screenshots, to see how everything looks on Windows.
+name: New version
+
+on:
+  push:
+    branches: [main, windows-build]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: new-version
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    env:
+      PYTHON: https://www.python.org/ftp/python/3.15.3/python-3.15.3-amd64.zip
+      PYTHON_SHA256: DBC2E800084E725942726E67CC8D9E65574B3C8287F3F09BB89429A8AC284307
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Get Python from python.org
+        shell: pwsh
+        run: |
+          Invoke-WebRequest $env:PYTHON -OutFile python.zip
+          if ((Get-FileHash python.zip -Algorithm SHA256).Hash -ne $env:PYTHON_SHA256) { throw "This is not the Python it should be." }
+          Expand-Archive python.zip python
+
+      - name: Put First Back together
+        shell: pwsh
+        run: |
+          python installer\build.py python out
+          if ($LASTEXITCODE) { exit 1 }
+          $version = (Get-Content out\update.json | ConvertFrom-Json).version
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /Qp "/DVersion=$version" "/DFrom=$pwd\out" installer\first_back.iss
+          if ($LASTEXITCODE) { exit 1 }
+
+      - name: Install, start, update and remove it like a friend would
+        shell: pwsh
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          pip install --quiet pillow
+          python installer\check.py new out
+          if ($LASTEXITCODE) { exit 1 }
+          python installer\check.py new out "$env:LOCALAPPDATA\Žiga Črnič & co\First Back"
+          if ($LASTEXITCODE) { exit 1 }
+
+      - name: Ask Windows Defender
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          Get-MpComputerStatus | Select-Object AMServiceEnabled, AntivirusEnabled, AntivirusSignatureVersion, AntivirusSignatureLastUpdated | Format-List
+          $defender = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"
+          & $defender -SignatureUpdate
+          & $defender -Scan -ScanType 3 -File "$pwd\out\First-Back-Setup.exe" -DisableRemediation
+          "exit code $LASTEXITCODE"
+
+      - name: Send it out when the number is new
+        id: send
+        if: github.ref == 'refs/heads/main'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = (Get-Content out\update.json | ConvertFrom-Json).version
+          gh release view "v$version" *> $null
+          if ($LASTEXITCODE -eq 0) { "Version $version is out already."; exit 0 }
+          gh release create "v$version" out\First-Back-Setup.exe out\update.zip out\update.json --target $env:GITHUB_SHA --title "First Back $version" --notes-file out\news.md --latest
+          if ($LASTEXITCODE) { exit 1 }
+          "new=yes" >> $env:GITHUB_OUTPUT
+
+      - name: Install it from the public link, and let an older version update itself
+        if: steps.send.outputs.new == 'yes'
+        shell: pwsh
+        run: |
+          python installer\check.py out out
+          if ($LASTEXITCODE) { exit 1 }
+
+      - name: Make screenshots
+        if: github.ref == 'refs/heads/windows-build'
+        shell: pwsh
+        run: |
+          pip install --quiet --target out\pil --python-version 3.15 --only-binary=:all: pillow
+          python installer\pictures.py setup out
+          if ($LASTEXITCODE) { exit 1 }
+          python\python.exe installer\pictures.py pages out big
+          if ($LASTEXITCODE) { exit 1 }
+          Set-DisplayResolution -Width 1366 -Height 768 -Force
+          python\python.exe installer\pictures.py pages out small
+          if ($LASTEXITCODE) { exit 1 }
+
+      - name: Keep the screenshots
+        if: always() && github.ref == 'refs/heads/windows-build'
+        shell: pwsh
+        run: |
+          if (-not (Test-Path pictures)) { exit 0 }
+          git checkout --orphan pictures-of-the-test
+          git rm -rfq --cached .
+          git add pictures -f
+          git -c user.name="First Back" -c user.email="noreply@github.com" commit -q -m "Screenshots of the test"
+          git push -f origin pictures-of-the-test
