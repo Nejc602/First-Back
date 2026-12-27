@@ -2,6 +2,7 @@
 
 Champ select: suggests which of your champions fit and whom to ban, with runes and summoner spells.
 In match: what you could build next, how your lane goes, and how strong all ten players are.
+Overlay: the same page on top of the game, with a key of your choice.
 Builds: the usual builds of every champion, and what real ranked games show once you let the app read some.
 My champions: the champions you play in each role.
 Match history: scores your finished games, with length and LP, and shows what was good, what was bad and what to improve.
@@ -38,6 +39,7 @@ import kept_games
 import look
 import match_coach
 import match_history
+import overlay
 import pictures
 import progress
 import real_games
@@ -49,6 +51,7 @@ from page_champions import ChampionsPage
 from page_history import HistoryPage
 from page_improve import ImprovePage
 from page_match import MatchPage
+from page_overlay import OverlayPage
 from page_progress import ProgressPage
 from page_select import SelectPage
 from parts import BUTTONS, Board
@@ -153,13 +156,15 @@ def load_settings():
                 "read_games": False, "server": "EU West", "learn": next(iter(real_games.RANKS)), "goal": None, "goals_done": [],
                 "compare": None,  # The rank you want to be compared with. None: your own.
                 "celebrated": {},  # Your rank in both queues when the app looked the last time. A higher one gets fireworks.
-                "version": None}  # The version of the app that ran the last time.
+                "version": None,  # The version of the app that ran the last time.
+                "overlay": overlay.usual()}
     try:
         saved = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
         for role in champ_select.ROLES:
             settings["mains"][role] = [str(c) for c in saved.get("mains", {}).get(role, [])]
         settings["league_folder"] = saved.get("league_folder")
         settings["read_games"], settings["version"] = bool(saved.get("read_games")), saved.get("version")
+        settings["overlay"] = overlay.read(saved.get("overlay"))
         settings["celebrated"] = {mode: str(name) for mode, name in (saved.get("celebrated") or {}).items()}
         for key, allowed in (("server", real_games.SERVERS), ("learn", real_games.RANKS), ("compare", real_games.ALL_RANKS)):
             if saved.get(key) in allowed:
@@ -263,7 +268,7 @@ def parse_game(data, items):
 class App:
     """The window: the menu on the left and one page on the right. What a page shows is in its own file."""
 
-    GROUPS = (("select", "match", "builds", "champions"), ("history", "progress", "improve", "map"))
+    GROUPS = (("select", "match", "builds", "champions"), ("history", "progress", "improve", "map"), ("overlay",))
 
     def __init__(self, root):
         self.root = root
@@ -314,7 +319,8 @@ class App:
         self.stage.pack(side="left", fill="both", expand=True)
         self.pages = {"select": SelectPage(self), "match": MatchPage(self), "builds": BuildsPage(self),
                       "champions": ChampionsPage(self), "history": HistoryPage(self), "progress": ProgressPage(self), "improve": ImprovePage(self),
-                      "map": DeathMapPage(self)}
+                      "map": DeathMapPage(self), "overlay": OverlayPage(self)}
+        self.overlay = overlay.Overlay(self)
         self.page = "history" if self.games else "select"
         self.pages[self.page].board.open()
         self.refresh()
@@ -322,10 +328,10 @@ class App:
         for number, name in enumerate(n for group in self.GROUPS for n in group):
             root.bind(f"<Control-Key-{number + 1}>", lambda e, n=name: self.go(n))
         root.bind("<Escape>", lambda e: self.pages[self.page].escape())
-        root.bind_all("<MouseWheel>", lambda e: self.scroll(-e.delta * .7))
+        root.bind_all("<MouseWheel>", lambda e: self.scroll(-e.delta * .7, e.widget))
         if root.tk.call("tk", "windowingsystem") == "x11":  # Linux has buttons instead of a wheel.
-            root.bind_all("<Button-4>", lambda e: self.scroll(-84))
-            root.bind_all("<Button-5>", lambda e: self.scroll(84))
+            root.bind_all("<Button-4>", lambda e: self.scroll(-84, e.widget))
+            root.bind_all("<Button-5>", lambda e: self.scroll(84, e.widget))
         for key, pixels in (("Up", -84), ("Down", 84), ("Prior", -500), ("Next", 500), ("Home", -10 ** 6), ("End", 10 ** 6)):
             root.bind(f"<{key}>", lambda e, p=pixels: None if isinstance(e.widget, tk.Entry) else self.scroll(p))
         root.protocol("WM_DELETE_WINDOW", self.close)
@@ -343,12 +349,13 @@ class App:
             self.pages[name].board.open()
         self.refresh()
 
-    def scroll(self, pixels):
-        self.pages[self.page].board.scroll(pixels)
+    def scroll(self, pixels, widget=None):
+        (self.overlay.board_of(widget) or self.pages[self.page].board).scroll(pixels)
 
     def refresh(self):
         """Draw the page that is open and the menu again, if something on them changed."""
         self.pages[self.page].refresh()
+        self.overlay.refresh()
         self.menu.show((self.page, self.client, self.phase, self.problem, self.rank, self.version, self.use_sample,
                         repr(self.settings["goal"]), self.goal_now(), self.info and self.info["patch"], self.key_ended(),
                         self.reader and (self.reader.games, self.reader.reading.is_set()), self.new_report(), self.update_button()[0]))
@@ -384,7 +391,7 @@ class App:
                 if name == "progress" and self.new_report():
                     b.card(MENU - 32, y + 15, 8, 8, 4, "gold")
                 y += 41
-            y += 16
+            y += 10
         self.paint_bottom(b, y)
 
     def paint_bottom(self, b, top):
@@ -484,8 +491,8 @@ class App:
             self.open_review()
             self.refresh()
         self.celebrate()
-        if self.page in ("builds", "improve", "champions"):
-            self.pages[self.page].refresh()  # New games are read all the time.
+        if self.page in ("builds", "improve", "champions", "overlay"):
+            self.pages[self.page].refresh()  # New games are read all the time, and the match comes and goes.
         if (self.updates.state, self.updates.step) != self.update_seen:
             self.update_seen = self.updates.state, self.updates.step
             self.refresh()
@@ -562,6 +569,7 @@ class App:
             self.reader.close()
         if self.show:
             self.show.close()
+        self.overlay.close()
         self.pictures.close()
         self.root.after_cancel(self.next_look)
         self.root.destroy()
@@ -1008,6 +1016,7 @@ def try_out(real_folder):
     while time.time() < end and not (app.champions and app.history_note != LOADING):  # The background has to work too.
         window.update()
         time.sleep(.01)
+    window.after(1, app.overlay.try_out)  # From the event loop, like in a real match.
     for name in [*app.pages, "select"]:
         app.go(name)
         for _ in range(20):

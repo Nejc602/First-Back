@@ -41,10 +41,11 @@ def lane_facts(lane):
 class MatchPage:
     title, icon = "In match", "match"
 
-    def __init__(self, app):
+    def __init__(self, app, stage=None, over_game=False):
         self.app, self.choosing, self.folder, self.folder_of = app, False, ALL, None
+        self.over_game = over_game  # In the overlay: shorter, and without typing, because the game has the keyboard.
         self.changing = False  # True while you choose whom you play against.
-        self.board = Board(app.stage, app, self.paint)
+        self.board = Board(stage or app.stage, app, self.paint)
         self.field = Field(self.board, "Search all items", changed=self.typed, enter=self.take_first)
 
     def refresh(self):
@@ -79,7 +80,7 @@ class MatchPage:
         x, wide = b.column()
         if self.choosing and game["advice"]:
             return self.paint_items(b, x, wide, game)
-        y = self.head(b, x, game)
+        y = 20 if self.over_game and game["me"] else self.head(b, x, game)
         advice = game["advice"]
         if not advice:
             y = b.write(x, y, game["no_advice"], "body", "quiet", wide) + 28
@@ -258,10 +259,13 @@ class MatchPage:
         usual, some = self.items_to_choose(game)
         b.button(x, 26, "Back", lambda: self.choose(None), "plain", "back")
         b.put(x + 106, 52, "What do you want to build now?", "page")
-        self.field.place(x, 82, 260, icon="search")
+        if not self.over_game:
+            self.field.place(x, 82, 260, icon="search")
         if self.app.chosen:
-            b.button(x + 276, 82, "Use the app's suggestion", lambda: self.take(None), "plain")
-        y = 142
+            left = x + wide if self.over_game else x + 276
+            b.button(left, 26 if self.over_game else 82, "Use the app's suggestion", lambda: self.take(None), "plain",
+                     anchor="e" if self.over_game else "w")
+        y = 86 if self.over_game else 142
         if self.field.get():
             b.put(x, y + 14, f"{len(some)} item{'' if len(some) == 1 else 's'} found" if some else "No item fits. Try another name.", "head")
             return self.shelf(b, x, y + 28, wide, some, game) + MARGIN
