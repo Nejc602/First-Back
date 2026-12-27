@@ -15,14 +15,16 @@ from itertools import permutations
 from pathlib import Path
 
 import ai_score
+import kept_games
 from champ_select import CLIENT_ROLES, ROLE_OF, ROLES
+from game_story import EARLY, MONSTERS, Story, plates_worth, takers
 from item_logic import KNOWN
 
 SAVE_FILE = Path(__file__).resolve().parent / "match_history.json"
 PROBLEM_FILE = Path(__file__).resolve().parent / "match_history_problem.json"
 RANK_FILE = Path(__file__).resolve().parent / "rank_history.json"
 SAVE_FORMAT = 1
-DETAIL = 6  # Games saved with less detail are read again while the client still has them.
+DETAIL = 7  # Games saved with less detail are read again while the client still has them.
 KEEP_GAMES = 200
 LIST_PATH = "/lol-match-history/v1/products/lol/current-summoner/matches?begIndex=0&endIndex=20"
 GAME_PATH = "/lol-match-history/v1/games/{}"
@@ -40,9 +42,6 @@ TOP_TIERS = ("MASTER", "GRANDMASTER", "CHALLENGER")
 RANK_PARTS = {"from", "points", "wins", "losses", "rank"}
 MINUS = "\u2212"
 
-MONSTERS = {"DRAGON": "dragons", "RIFTHERALD": "heralds", "HORDE": "grubs", "BARON_NASHOR": "barons"}
-EARLY = 14  # Kills until this minute belong to the early game.
-LEAD = 15  # The lead over your opponent is measured at this minute.
 LAST_FIGHT = 2  # The last minutes of the game.
 
 
@@ -75,10 +74,18 @@ def find_roles(team, champion_of):
     return {p["participantId"]: r for p, r in zip(team, best)}
 
 
-# What is saved about each of the ten players, in this order. No names. Older games only have the first eleven.
+# What is saved about each of the ten players, in this order. No names. Older games only have the first ones.
 PEOPLE = ("team", "role", "champion", "kills", "deaths", "assists", "farm", "vision", "damage_share", "gold_min", "fights",
           "xp", "damage", "front", "control", "help", "wards", "cleared", "towers", "tower_damage", "dragons", "heralds",
-          "grubs", "barons", "epics", "early", "lead", "xp_lead")
+          "grubs", "barons", "epics", "early", "lead", "xp_lead",
+          "plus", "minus", "kill_work", "shutdown", "special", "dead_time", "given", "caught", "costly", "taken",
+          "fight_there", "fight_result", "fight_first", "farm10", "camps", "cs_lead", "cs_end", "level_lead", "solo",
+          "early_deaths", "first_blood", "lanes", "late_gold", "late_part", "late_deaths", "steals", "lost_steals",
+          "monster_damage", "crabs", "plates", "inhibitors", "placed", "vision_lead", "before", "stops", "setups", "saves",
+          "dodged", "hits")
+FROM_MINUTES = ("dragons", "heralds", "grubs", "barons", "epics", "early", "lead", "xp_lead", "plus", "minus", "kill_work", "shutdown",
+                "given", "caught", "costly", "fight_there", "fight_result", "fight_first", "farm10", "cs_lead", "cs_end", "level_lead",
+                "solo", "early_deaths", "lanes", "late_gold", "late_part", "late_deaths", "before")
 
 
 def from_riot(match, timeline=None, puuid=None):
@@ -98,7 +105,10 @@ def number(stats, *names):
 
 
 def read_people(game, by_number, timeline=None):
-    """The numbers of all players of one game. Some are only known with the minute-by-minute data."""
+    """The numbers of all players of one game, and its story. Some are only known with the minute-by-minute data.
+
+    Returns (players, story). The story is None without the minutes.
+    """
     people = game["participants"]
     minutes = max(1, game["gameDuration"] / 60)
     roles = {p["participantId"]: CLIENT_ROLES.get((p["stats"].get("teamPosition") or "").lower()) for p in people}
@@ -110,12 +120,26 @@ def read_people(game, by_number, timeline=None):
         """All damage that hit this player, also what armor, magic resist and shields took away."""
         return (stats.get("totalDamageTaken") or 0) + (stats.get("damageSelfMitigated") or 0)
 
+    def added(*parts):
+        """The sum of these numbers, or None when the game tells none of them."""
+        known = [part for part in parts if part is not None]
+        return sum(known) if known else None
+
     players = []
     for p in people:
         s, mates = p["stats"], [q["stats"] for q in people if q["teamId"] == p["teamId"]]
+        more = s.get("challenges") or {}  # Riot counts many small things for its challenges.
         kills = sum(m.get("kills", 0) for m in mates)
         damage, hit = sum(m.get("totalDamageDealtToChampions", 0) for m in mates), sum(map(hits, mates))
-        healed, shielded = number(s, "totalHealsOnTeammates"), number(s, "totalDamageShieldedOnTeammates")
+        helped = number(more, "effectiveHealAndShielding")
+        if helped is None:
+            helped = added(number(s, "totalHealsOnTeammates"), number(s, "totalDamageShieldedOnTeammates"))
+        dead, objectives = number(s, "totalTimeSpentDead"), number(s, "damageDealtToObjectives")
+        monsters = number(s, "damageDealtToEpicMonsters")
+        if monsters is None and objectives is not None:
+            monsters = max(0, objectives - (number(s, "damageDealtToBuildings", "damageDealtToTurrets") or 0))
+        many = added(*(number(s, part) for part in ("doubleKills", "tripleKills", "quadraKills", "pentaKills")))
+        steals = number(s, "objectivesStolen")
         players.append({
             "number": p["participantId"], "team": p["teamId"], "role": roles[p["participantId"]],
             "champion": by_number.get(p["championId"], "?"), "win": bool(s.get("win")),
@@ -126,63 +150,53 @@ def read_people(game, by_number, timeline=None):
             "damage_share": round(s.get("totalDamageDealtToChampions", 0) / damage, 4) if damage else 0,
             "gold_min": round(s.get("goldEarned", 0) / minutes, 1),
             "fights": round(min(1, (s.get("kills", 0) + s.get("assists", 0)) / kills), 4) if kills else 0,
-            "xp": number(s, "champExperience"), "front": round(hits(s) / hit, 4) if hit else None,
-            "control": number(s, "timeCCingOthers"), "help": None if healed is None else healed + (shielded or 0),
+            "xp": number(s, "champExperience"), "front": round(hits(s) / hit, 4) if hit else None, "taken": hits(s) if hit else None,
+            "control": number(s, "timeCCingOthers"), "help": None if helped is None else round(helped),
             "wards": max(number(s, "visionWardsBoughtInGame") or 0, number(s, "detectorWardsPlaced") or 0),
-            "cleared": number(s, "wardsKilled"), "towers": number(s, "turretTakedowns"),
-            "tower_damage": number(s, "damageDealtToTurrets"), "stolen": number(s, "objectivesStolen") or 0,
-            **dict.fromkeys((*MONSTERS.values(), "epics", "early", "lead", "xp_lead")),
+            "placed": number(s, "wardsPlaced"), "cleared": number(s, "wardsKilled"), "towers": number(s, "turretTakedowns"),
+            "tower_damage": number(s, "damageDealtToTurrets"), "inhibitors": number(s, "inhibitorTakedowns", "inhibitorKills"),
+            "plates": number(more, "turretPlatesTaken"), "monster_damage": monsters, "crabs": number(more, "scuttleCrabKills"),
+            "stolen": steals or 0, "steals": None if steals is None else steals + (number(s, "objectivesStolenAssists") or 0) / 2,
+            "special": added(many, number(more, "outnumberedKills")), "dead_time": None if dead is None else round(dead / minutes / 60, 4),
+            "camps": number(s, "totalEnemyJungleMinionsKilled"), "first_blood": int(bool(s.get("firstBloodKill") or s.get("firstBloodAssist"))),
+            "stops": number(more, "enemyChampionImmobilizations"), "setups": number(more, "immobilizeAndKillWithAlly"),
+            "saves": number(more, "saveAllyFromDeath"), "dodged": number(more, "skillshotsDodged"), "hits": number(more, "skillshotsHit"),
+            **dict.fromkeys(FROM_MINUTES),
         })
-    if (timeline or {}).get("frames"):
-        read_events(timeline["frames"], players, minutes)
-    return players
-
-
-def takers(event):
-    """Everyone who took part in this kill."""
-    return {event.get("killerId"), *(event.get("assistingParticipantIds") or [])}
-
-
-def read_events(frames, players, minutes):
-    """Add what only the minute-by-minute data tells about every player.
-
-    Dragons, heralds, Void Grubs, Barons and towers they helped to take, kills and assists in the first minutes, and the lead in
-    gold and XP over their opponent.
-    """
-    by_number = {p["number"]: p for p in players}
     for p in players:
-        p.update(dict.fromkeys((*MONSTERS.values(), "early", "tower_events"), 0))
-    epics = 0
-    for event in (e for frame in frames for e in frame.get("events") or []):
-        kind = event.get("type")
-        if kind == "ELITE_MONSTER_KILL" and event.get("monsterType") in MONSTERS:
-            part = MONSTERS[event["monsterType"]]
-            epics += 1 / 3 if part == "grubs" else 1
-        elif kind == "BUILDING_KILL" and event.get("buildingType") == "TOWER_BUILDING":
-            part = "tower_events"
-        elif kind == "CHAMPION_KILL" and event.get("timestamp", 0) < EARLY * 60000:
-            part = "early"
-        else:
-            continue
-        for who in takers(event) & by_number.keys():
-            by_number[who][part] += 1
+        others = [q for q in players if q["team"] != p["team"]]
+        rivals = [q for q in others if q["role"] == p["role"]]
+        p["vision_lead"] = p["vision"] - rivals[0]["vision"] if len(rivals) == 1 else None
+        p["lost_steals"] = sum(q["stolen"] for q in others) if p["steals"] is not None else None
+    story = Story(timeline["frames"], players, minutes) if (timeline or {}).get("frames") else None
+    if story:
+        read_minutes(story, players)
+    return players, story
 
-    minute, last = min(LEAD, int(minutes), len(frames) - 1), {}
-    for frame, wanted in ((frames[minute], "then"), (frames[-1], "end")):
-        for key, now in (frame.get("participantFrames") or {}).items():
-            last.setdefault(now.get("participantId", int(key)), {})[wanted] = now
+
+def read_minutes(story, players):
+    """Add what only the minutes tell, and what plates and stolen monsters were worth."""
+    found = story.numbers()
+    story.extra = {p["number"]: [] for p in players}  # Moments without an exact time.
     for p in players:
-        towers = p.pop("tower_events")
+        mine = found[p["number"]]
+        towers = mine.pop("tower_events")
         p["towers"] = towers if p["towers"] is None else p["towers"]
-        p["epics"] = round(epics, 2)
-        mine = last.get(p["number"], {})
+        p.update(mine)
         if p["xp"] is None:
-            p["xp"] = mine.get("end", {}).get("xp")
-        rivals = [q for q in players if q["role"] == p["role"] and q["team"] != p["team"]]
-        other = last.get(rivals[0]["number"], {}) if len(rivals) == 1 else {}
-        if minute >= 10 and mine.get("then") and other.get("then"):
-            p["lead"] = mine["then"].get("totalGold", 0) - other["then"].get("totalGold", 0)
-            p["xp_lead"] = mine["then"].get("xp", 0) - other["then"].get("xp", 0)
+            p["xp"] = story.at(len(story.frames) - 1, p["number"], "xp")
+        if p["plates"]:
+            story.extra[p["number"]].append({"kind": "plates", "n": p["plates"], "points": plates_worth(p["plates"])})
+        if p["stolen"]:
+            points = story.stolen_worth(p["number"], p["stolen"])
+            story.extra[p["number"]].append({"kind": "steal", "n": p["stolen"], "points": points})
+            for q in players:
+                if q["team"] != p["team"] and q["role"] == "Jungle":
+                    story.extra[q["number"]].append({"kind": "stolen", "n": p["stolen"], "points": -points / 2})
+    for p in players:
+        for moment in story.extra[p["number"]]:
+            part = "plus" if moment["points"] > 0 else "minus"
+            p[part] = round(p[part] + moment["points"], 1)
 
 
 def read_timeline(timeline, me, rival, minutes_full, items, players):
@@ -255,7 +269,7 @@ def read_game(game, timeline, my_number, champions, items, source="client"):
     """Turn one game into a small, reviewed one. The source is "client" or "riot"."""
     minutes = max(1, game["gameDuration"] / 60)
     aram = game.get("queueId") == ARAM
-    players = read_people(game, {int(c["number"]): key for key, c in champions.items()}, None if aram else timeline)
+    players, story = read_people(game, {int(c["number"]): key for key, c in champions.items()}, None if aram else timeline)
     me = next(p for p in players if p["number"] == my_number)
     rival = None if aram else next((p for p in players if p["team"] != me["team"] and p["role"] == me["role"]), None)
     result = {
@@ -270,10 +284,44 @@ def read_game(game, timeline, my_number, champions, items, source="client"):
         "xp_min": me["xp"] / minutes if me["xp"] else None,
         "rival": {k: rival[k] for k in ("champion", "farm", "vision", "damage", "deaths")} if rival else None,
         **read_timeline(timeline, my_number, rival["number"] if rival else None, minutes, items, players),
+        "moments": story.moments_of(my_number) if story else [], "chances": story.chances_of(me["team"]) if story else [],
         "detail": DETAIL, "source": source,
     }
     rescore(result)
     return result
+
+
+def mark_steals(game):
+    """Say which big monster was stolen. Only the running match told that: game["steals"] has the seconds."""
+    moments = game.get("moments") or []
+    for at in game.get("steals") or ():
+        mine = next((m for m in moments if m["kind"] == "monster" and m["last"] and abs(m["at"] - at) <= 5 and not m.get("stolen")), None)
+        more = next((m for m in moments if m["kind"] == "steal"), None)
+        lost = next((m for m in moments if m["kind"] == "stolen" and not m.get("exact")), None)
+        if mine and more:  # The extra points move to the monster itself.
+            part = more["points"] / more["n"]
+            mine["stolen"], mine["points"] = True, round(mine["points"] + part, 1)
+            more["n"], more["points"] = more["n"] - 1, round(more["points"] - part, 1)
+            if not more["n"]:
+                moments.remove(more)
+        elif not mine and lost and lost["n"] == 1:
+            lost["at"], lost["exact"] = at, True
+    moments.sort(key=lambda m: m["at"])
+
+
+def read_kept(games, champions, items):
+    """Read games again that Riot told before, after the app learned to look at more. Returns the new versions."""
+    found = []
+    for old in games:
+        kept = old.get("detail") != DETAIL and kept_games.load(old["id"])
+        if kept:
+            match, timeline, number_ = kept
+            try:
+                game, frames, _ = from_riot(match, timeline)
+                found.append(read_game(game, frames, number_, champions, items, "riot"))
+            except (KeyError, TypeError, StopIteration, ValueError, IndexError):
+                kept_games.forget_one(old["id"])  # The old version stays until Riot tells the game again.
+    return found
 
 
 def rescore(game):
@@ -281,10 +329,14 @@ def rescore(game):
     ai_score.rescore(game, PEOPLE)
 
 
+def my_row(game):
+    """What is saved about you in this game."""
+    return dict(zip(PEOPLE, game["people"][game["me"]])) if game.get("people") else game
+
+
 def my_numbers(game):
     """Your own numbers of one game, in the way ai_score.py compares them."""
-    me = dict(zip(PEOPLE, game["people"][game["me"]])) if game.get("people") else game
-    return ai_score.measures(me, max(1, (game.get("seconds") or game["minutes"] * 60) / 60))
+    return ai_score.measures(my_row(game), max(1, (game.get("seconds") or game["minutes"] * 60) / 60))
 
 
 def clock(minute):
@@ -433,8 +485,10 @@ def merge(games, found):
     """Add games that were read from Riot. They replace the same games from the client and keep their LP."""
     known = {g["id"]: g for g in games}
     for game in found:
-        if known.get(game["id"], {}).get("lp"):
-            game["lp"] = known[game["id"]]["lp"]
+        for part in ("lp", "steals"):  # What only this PC knows.
+            if known.get(game["id"], {}).get(part):
+                game[part] = known[game["id"]][part]
+        mark_steals(game)
         known[game["id"]] = game
     return sorted(known.values(), key=lambda g: -g["when"])[:KEEP_GAMES]
 

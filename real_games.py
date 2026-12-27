@@ -35,7 +35,7 @@ import match_history
 FOLDER = Path(__file__).resolve().parent
 KEY_FILE = FOLDER / "riot_key.txt"
 DATA_FILE = FOLDER / "real_games.db"
-DATA_VERSION = 3
+DATA_VERSION = 4
 ADDRESS = "https://{}.api.riotgames.com"
 
 SERVERS = {  # Name: where ranked players are listed, where their games are.
@@ -141,14 +141,15 @@ TABLES = (
     "CREATE TABLE IF NOT EXISTS lanes (role TEXT, champion TEXT, rival TEXT, patch TEXT, games INTEGER, wins INTEGER, "
     "PRIMARY KEY (role, champion, rival, patch)) WITHOUT ROWID",
     # How single players played, for the AI score. No names.
-    "CREATE TABLE IF NOT EXISTS players (patch TEXT, rank TEXT, role TEXT, champion TEXT, win INTEGER, minutes REAL, "
-    "kills INTEGER, deaths INTEGER, assists INTEGER, farm INTEGER, vision INTEGER, damage_share REAL, gold_min REAL, "
-    "fights REAL, xp INTEGER, damage INTEGER, front REAL, control INTEGER, help INTEGER, wards INTEGER, cleared INTEGER, "
-    "towers INTEGER, tower_damage INTEGER, dragons INTEGER, heralds INTEGER, grubs INTEGER, barons INTEGER, epics REAL, "
-    "early INTEGER, lead INTEGER, xp_lead INTEGER)",
+    f"CREATE TABLE IF NOT EXISTS players (patch TEXT, rank TEXT, role TEXT, champion TEXT, win INTEGER, minutes REAL, "
+    f"{', '.join(f'{part} NUMERIC' for part in match_history.PEOPLE[3:])})",
     "CREATE INDEX IF NOT EXISTS by_rank ON players (rank, patch)",
+    # Both teams every five minutes and who won, to check what a lead is worth.
+    "CREATE TABLE IF NOT EXISTS leads (patch TEXT, rank TEXT, minute INTEGER, gold INTEGER, xp INTEGER, towers INTEGER, dragons INTEGER, "
+    "chance INTEGER, win INTEGER)",
 )
 PLAYER_PARTS = ("role", "champion", "win", "minutes", *match_history.PEOPLE[3:])
+ALL_NUMBERS = "caught IS NOT NULL"  # Players that were read with every number. Older versions of the app knew fewer.
 
 
 def database():
@@ -158,10 +159,14 @@ def database():
         db.execute("BEGIN IMMEDIATE")  # Only one part of the app does this at a time.
         version = db.execute("PRAGMA user_version").fetchone()[0]
         if version < DATA_VERSION:
-            # Players that were saved before say nothing about objectives, early kills or their champion. They are read again.
-            db.execute("DROP TABLE IF EXISTS players")
+            if version < 3:  # These players say nothing about objectives, early kills or their champion. They are read again.
+                db.execute("DROP TABLE IF EXISTS players")
             for table in TABLES:
                 db.execute(table)
+            known = {row[1] for row in db.execute("PRAGMA table_info(players)")}
+            for part in PLAYER_PARTS:
+                if part not in known:  # The players stay. What was not known about them stays empty.
+                    db.execute(f"ALTER TABLE players ADD COLUMN {part} NUMERIC")
             if version < 2:  # Files from before the lanes were counted get them from the saved builds.
                 db.execute("INSERT INTO lanes SELECT role, champion, rival, patch, COUNT(*), SUM(win) FROM builds "
                            "GROUP BY role, champion, rival, patch")
@@ -242,27 +247,31 @@ def roles_played():
     return found
 
 
-def standard_games(patch):
+def standard_games(patch, where=ALL_NUMBERS):
     """{rank: games} that were read for the AI score."""
     if not DATA_FILE.exists():
         return {}
     with closing(database()) as db:
         return {rank: rows // 10 for rank, rows in
-                db.execute("SELECT rank, COUNT(*) FROM players WHERE patch = ? GROUP BY rank", (patch,))}
+                db.execute(f"SELECT rank, COUNT(*) FROM players WHERE patch = ? AND {where} GROUP BY rank", (patch,))}
 
 
 def players_of(rank, role=None):
-    """{(role, type of champion): [the numbers of one player, ...]} of the newest saved games of one rank, and how many games."""
+    """{(role, type of champion): [the numbers of one player, ...]} of the newest saved games of one rank, and how many games.
+
+    With a role also players that were read by an older version of the app, with fewer numbers.
+    """
     if not rank or not DATA_FILE.exists():
         return {}, 0
-    where, who, each = ("rank = ?", (rank,), 10) if role is None else ("rank = ? AND role = ?", (rank, role), 2)
+    where, who, each = (f"rank = ? AND {ALL_NUMBERS}", (rank,), 10) if role is None else ("rank = ? AND role = ?", (rank, role), 2)
     with closing(database()) as db:
         rows = db.execute(f"SELECT {', '.join(PLAYER_PARTS)} FROM players WHERE {where} ORDER BY rowid DESC LIMIT ?",
                           (*who, each * STANDARD_USED)).fetchall()
     found = {}
     for row in rows:
         p = dict(zip(PLAYER_PARTS, row))
-        found.setdefault((p["role"], ai_score.type_of(p["champion"])), []).append(ai_score.measures(p, p["minutes"]))
+        found.setdefault((p["role"], ai_score.type_of(p["champion"])), []).append(
+            {**ai_score.measures(p, p["minutes"]), "champion": p["champion"]})
     return found, len(rows) // each
 
 
@@ -277,16 +286,20 @@ def standards(rank):
 
     None when too few games of this rank are read. See ai_score.py for how they are used.
     """
-    if not rank or games_per_rank().get(rank, 0) < STANDARD_ENOUGH:
+    if not rank or games_per_rank(ALL_NUMBERS).get(rank, 0) < STANDARD_ENOUGH:
         return None
     found = {r: players_of(r) for r in ALL_RANKS}
-    above = rank_above(rank)
+    above, same = rank_above(rank), {}
+    for players, _ in found.values():  # What a champion can do hardly depends on the rank.
+        for (role, _), some in players.items():
+            for p in some:
+                same.setdefault((role, p["champion"]), []).append(p)
     if above and found[above][1] < STANDARD_ENOUGH:
         above = None
 
     def groups(first):
         others = [r for r in neighbours(first) if found[r][1] >= STANDARD_ENOUGH]
-        return ai_score.make_groups([(r, found[r][0]) for r in (first, *others)])
+        return ai_score.make_groups([(r, found[r][0]) for r in (first, *others)], same)
 
     return {"rank": rank, "above": above, "games": found[rank][1], "above_games": found[above][1] if above else 0,
             "groups": groups(rank), "targets": groups(above) if above else {}}
@@ -307,20 +320,20 @@ def average_player(rank, role):
 
 
 def averages(players):
-    parts = {part for p in players for part in p}
+    parts = {part for p in players for part in p} - {"champion"}
     return {part: sum(values) / len(values) for part in parts if (values := [p[part] for p in players if part in p])}
 
 
-def games_per_rank():
-    """{rank: games} that a comparison with this rank can use."""
+def games_per_rank(where="1"):
+    """{rank: games} that a comparison with this rank can use. With ALL_NUMBERS only the ones for the AI score."""
     if not DATA_FILE.exists():
         return {}
     with closing(database()) as db:
         return {rank: min(STANDARD_USED, rows // 10) for rank, rows in
-                db.execute("SELECT rank, COUNT(*) FROM players GROUP BY rank")}
+                db.execute(f"SELECT rank, COUNT(*) FROM players WHERE {where} GROUP BY rank")}
 
 
-def save_game(match_id, patch, builds=(), players=(), rank=None):
+def save_game(match_id, patch, builds=(), players=(), rank=None, leads=()):
     """Save one game. A game without rows is only remembered, so it is not read again. Returns True when it was new.
 
     With a rank the numbers of the players are kept for the AI score. Who won each lane is always counted.
@@ -334,8 +347,9 @@ def save_game(match_id, patch, builds=(), players=(), rank=None):
                 (patch, r["champion"], r["role"], int(r["win"]), r["rival"], r["rune"], r["boots"],
                  json.dumps(r["items"]), ",".join(r["enemies"])) for r in builds])
         if players and rank:
-            db.executemany(f"INSERT INTO players VALUES (?, ?{', ?' * len(PLAYER_PARTS)})",
+            db.executemany(f"INSERT INTO players (patch, rank, {', '.join(PLAYER_PARTS)}) VALUES (?, ?{', ?' * len(PLAYER_PARTS)})",
                            [(patch, rank, *(p[part] for part in PLAYER_PARTS)) for p in players])
+            db.executemany("INSERT INTO leads VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", [(patch, rank, *row) for row in leads])
         db.executemany("INSERT INTO lanes VALUES (?, ?, ?, ?, 1, ?) ON CONFLICT (role, champion, rival, patch) "
                        "DO UPDATE SET games = games + 1, wins = wins + excluded.wins",
                        [(r["role"], r["champion"], r["rival"], patch, int(r["win"])) for r in rows])
@@ -349,7 +363,7 @@ def forget_old(patch):
         old = [p for p in known if patch_order(p) < patch_order(patch)][:-2]
         with db:
             for gone in old:
-                for table in ("games", "builds", "lanes", "players"):
+                for table in ("games", "builds", "lanes", "players", "leads"):
                     db.execute(f"DELETE FROM {table} WHERE patch = ?", (gone,))
         if old:
             try:
@@ -367,17 +381,21 @@ def finished_items(items):
 
 
 def read_players(match, timeline, by_number):
-    """The ten players of one game with their numbers. Returns [] when something important is missing."""
+    """The ten players of one game with their numbers, and the lead of the blue team every five minutes.
+
+    Both are empty when something important is missing.
+    """
     info = match["info"]
     if len(info["participants"]) != 10 or not all(ROLES.get(p.get("teamPosition")) for p in info["participants"]):
-        return []
-    players = match_history.read_people(match_history.from_riot(match)[0], by_number, timeline["info"])
+        return [], []
+    players, story = match_history.read_people(match_history.from_riot(match)[0], by_number, timeline["info"])
     for p in players:
         rivals = [q for q in players if q["role"] == p["role"] and q["team"] != p["team"]]
         if len(rivals) != 1 or p["champion"] == "?":
-            return []
+            return [], []
         p["rival"], p["minutes"] = rivals[0]["champion"], round(info["gameDuration"] / 60, 2)
-    return players
+    won = next((p["win"] for p in players if p["team"] == 100), False)
+    return players, [(*row, int(won)) for row in story.leads()] if story else []
 
 
 def read_game(match, timeline, items, by_number):
@@ -465,7 +483,7 @@ class Reader(threading.Thread):
         self.note, self.key, self.server, self.rank = "", "", "EU West", next(iter(RANKS))
         self.sources, self.turn, self.next_request = {}, 0, 0
         self.since = int(time.time()) - DAYS_BACK * 86400
-        self.games, self.refused, self.standard = 0, 0, {}
+        self.games, self.refused, self.standard, self.with_players = 0, 0, {}, 0
         self.own_waiting, self.own_seen, self.own_time, self.own_left = deque(), set(), 0, 0
         self.own_name, self.own_id, self.own_area = None, None, None
 
@@ -491,7 +509,7 @@ class Reader(threading.Thread):
 
     def only_for_items(self):
         """Saved games without the numbers of every player: an older version of the app read them, or there are enough already."""
-        return max(0, self.games - sum(list(self.standard.values())))
+        return max(0, self.games - self.with_players)
 
     def say(self, text):
         if self.reading.is_set():
@@ -504,6 +522,7 @@ class Reader(threading.Thread):
             if DATA_FILE.exists():
                 forget_old(self.patch)
                 self.games, self.standard = count_games(self.patch), standard_games(self.patch)
+                self.with_players = sum(standard_games(self.patch, "1").values())
         except sqlite3.Error as error:
             self.note = f"Could not open the saved games - {error}"
         while True:
@@ -644,11 +663,12 @@ class Reader(threading.Thread):
         timeline = self.ask(where, path + "/timeline") if good else None
         if timeline:
             counts = self.standard.get(source.rank, 0) < STANDARD_MOST
-            players = read_players(match, timeline, self.by_number)
+            players, leads = read_players(match, timeline, self.by_number)
             rows = read_game(match, timeline, self.items, self.by_number) if source.rank in RANKS[self.rank] else []
-            new = save_game(match_id, patch, rows, players, source.rank if counts else None) and bool(players)
+            new = save_game(match_id, patch, rows, players, source.rank if counts else None, leads) and bool(players)
             if new and counts and patch == self.patch:
                 self.standard[source.rank] = self.standard.get(source.rank, 0) + 1
+                self.with_players += 1
         else:
             save_game(match_id, patch)
         if new and patch == self.patch:

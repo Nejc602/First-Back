@@ -7,11 +7,12 @@ then they are our own averages.
 
 import ai_score
 import review
-from match_history import EARLY, clock, day, my_numbers
+from game_story import EARLY
+from match_history import clock, day, my_numbers
 
 LANES = ("Top", "Mid", "Bot")
 FARMERS = (*LANES, "Jungle")
-DAMAGE_COUNTS = 10  # From this weight in the AI score on, damage is one of your jobs.
+DAMAGE_COUNTS = 7  # From this weight in the AI score on, damage is one of your jobs.
 
 # What to do on the champions you play. {champion: {topic: tip}}
 CHAMPION_TIPS = {
@@ -250,14 +251,20 @@ def goal_now(goal, me, team, seconds):
 
 PLAN_GAMES = 20  # Your last games that the plan and the comparison use.
 # You next to real players: the name, the number, how it is written, 1 when more is better or -1 when less is, and for whom.
-COMPARE = (("CS per minute", "farm", "{:.1f}", 1, FARMERS), ("Gold per minute", "gold", "{:.0f}", 1, None),
-           ("XP per minute", "xp", "{:.0f}", 1, None), ("Gold lead over your opponent at minute 15", "lead", "{:+.0f}", 1, None),
+COMPARE = (("CS per minute", "farm", "{:.1f}", 1, FARMERS), ("CS after 10 minutes", "farm10", "{:.0f}", 1, FARMERS),
+           ("Gold per minute", "gold", "{:.0f}", 1, None), ("XP per minute", "xp", "{:.0f}", 1, None),
+           ("Gold lead over your opponent at minute 15", "lead", "{:+.0f}", 1, None),
+           ("CS lead over your opponent at minute 15", "cs_lead", "{:+.0f}", 1, FARMERS),
+           ("Levels ahead of your opponent", "level_lead", "{:+.1f}", 1, None),
+           ("1v1 kills minus 1v1 deaths against your opponent", "solo", "{:+.1f}", 1, LANES),
            ("Deaths per game", "deaths_game", "{:.1f}", -1, None), ("Part of the team's kills", "fights", "{:.0%}", 1, None),
+           ("Your damage in the team's kills", "kill_work", "{:.0%}", 1, None),
+           ("Team fights you were part of", "fight_there", "{:.0%}", 1, None),
            (f"Kills and assists before minute {EARLY}", "early", "{:.1f}", 1, ("Jungle", "Support")),
            ("Share of the team's damage", "damage", "{:.0%}", 1, None),
            ("There for dragons, heralds and Barons", "monsters", "{:.0%}", 1, None),
            ("Vision score per minute", "vision", "{:.2f}", 1, None))
-FAR = {"lead": 1500}  # Numbers that can be 0 on average: what counts as far away from it.
+FAR = {"lead": 1500, "cs_lead": 25, "level_lead": 1, "solo": 1.5}  # Numbers that can be 0 on average: what counts as far away from it.
 
 
 def main_role(games):
@@ -273,6 +280,12 @@ def main_type(games):
     """The type of champion you play most in these games, for example "mage"."""
     kinds = [ai_score.type_of(g["champion"]) for g in games]
     return max(sorted(set(kinds)), key=kinds.count)
+
+
+def plain(form, value):
+    """A number as text, but never "-0"."""
+    text = form.format(value)
+    return text if float(text.replace(",", "").rstrip("%")) else text.lstrip("+-")
 
 
 def compare_with(own, average):
@@ -291,7 +304,7 @@ def compare_with(own, average):
             continue
         mine, real = (mean(values) for values in zip(*found))
         better = (mine - real) * sign
-        rows.append((name, form.format(mine), form.format(real), "bad" if better < 0 else "good",
+        rows.append((name, plain(form, mine), plain(form, real), "bad" if better < 0 else "good",
                      better / (FAR.get(part) or max(real, .001))))
     return rows
 

@@ -10,7 +10,9 @@ import json
 from pathlib import Path
 
 import ai_score
-from match_history import EARLY, LEAD, load_ranks, my_numbers, signed, write_file
+from game_story import EARLY, LEAD
+from match_coach import plain
+from match_history import load_ranks, my_numbers, signed, write_file
 
 SAVE_FILE = Path(__file__).resolve().parent / "progress.json"
 GAMES = 5
@@ -18,10 +20,13 @@ STEP = 5  # From so many points of difference on, a number got better or worse.
 CLEARLY_MORE = 3
 
 # The name, the number in ai_score.py, and how it is written.
-ROWS = (("CS per minute", "farm", "{:.1f}"), ("Gold per minute", "gold", "{:.0f}"), ("XP per minute", "xp", "{:.0f}"),
+ROWS = (("Plus and minus per game", "impact", "{:+.1f}"),
+        ("CS per minute", "farm", "{:.1f}"), ("Gold per minute", "gold", "{:.0f}"), ("XP per minute", "xp", "{:.0f}"),
         (f"Gold lead at minute {LEAD}", "lead", "{:+,.0f}"), (f"XP lead at minute {LEAD}", "xp_lead", "{:+,.0f}"),
+        (f"CS lead at minute {LEAD}", "cs_lead", "{:+.0f}"), ("Levels ahead of your opponent", "level_lead", "{:+.1f}"),
+        ("1v1 kills minus 1v1 deaths", "solo", "{:+.1f}"),
         (f"Kills and assists before minute {EARLY}", "early", "{:.1f}"), ("Deaths per game", "deaths", "{:.1f}"),
-        ("Part of the team's kills", "fights", "{:.0%}"), ("Share of the team's damage", "damage", "{:.0%}"),
+        ("Part of the team's kills", "fights", "{:.0%}"), ("Team fights you were part of", "fight_there", "{:.0%}"), ("Share of the team's damage", "damage", "{:.0%}"),
         ("There for dragons and Barons", "monsters", "{:.0%}"), ("Vision score per minute", "vision", "{:.2f}"))
 SHOWN_AS = {"deaths": "deaths_game"}  # Judged per minute, but shown per game.
 
@@ -108,7 +113,7 @@ def rank_change(games):
 def study(games):
     """The averages of these games, as they are and as points from 0 to 100."""
     numbers = [my_numbers(g) for g in games]
-    points = [ai_score.group_of(g["role"], g["champion"]).points(found) for g, found in zip(games, numbers)]
+    points = [ai_score.group_of(g["role"], g["champion"]).points(found, g["champion"]) for g, found in zip(games, numbers)]
     return ({part: mean(n.get(part) for n in numbers) for part in {p for n in numbers for p in n}},
             {part: 100 * mean(p.get(part) for p in points) for part in {q for p in points for q in p}})
 
@@ -121,7 +126,7 @@ def report(number, now, before):
                 mean(g["score"] for g in before) if before else None, mean(g["score"] for g in now))]
     for name, part, form in ROWS:
         shown = SHOWN_AS.get(part, part)
-        if part == "farm" and all(g["role"] == "Support" for g in now) or mine.get(shown) is None:
+        if part in ("farm", "cs_lead") and all(g["role"] == "Support" for g in now) or mine.get(shown) is None:
             continue
         rows.append(row(name, form, old.get(shown), mine[shown], old_points.get(part), points.get(part), part in ai_score.LESS_IS_BETTER))
     judged = [r for r in rows[1:] if r["state"] is not None]
@@ -140,7 +145,7 @@ def row(name, form, old, new, old_points, points, less=False):
     known = None not in (old, new, old_points, points)
     change = points - old_points if known else None
     state = None if change is None else 1 if change >= STEP else -1 if change <= -STEP else 0
-    before, now = form.format(old) if old is not None else "-", form.format(new)
+    before, now = plain(form, old) if old is not None else "-", plain(form, new)
     moved = 0 if not known or before == now else 1 if (new > old) != less else -1
     return {"name": name, "before": before, "now": now, "from": old_points, "to": points, "change": change, "state": state,
             "for_role": bool(state) and moved != state}

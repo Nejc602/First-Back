@@ -149,16 +149,18 @@ class Shapes:
 
 def curve(width, height, points, color, thick):
     red, green, blue = rgb(color)
-    pixels = bytearray(bytes((red, green, blue, 0)) * (width * height))
+    pixels, half = bytearray(bytes((red, green, blue, 0)) * (width * height)), thick / 2
     for (x1, y1), (x2, y2) in zip(points, points[1:]):
-        slope = (y2 - y1) / max(1, x2 - x1)
-        flat, reach = 1 / math.hypot(1, slope), math.ceil((thick / 2 + 1) * math.hypot(1, slope))
-        for x in range(max(0, int(x1)), min(width, int(x2) + 1)):
-            middle = y1 + (x + .5 - x1) * slope
+        wide, high = x2 - x1, y2 - y1
+        long = wide * wide + high * high or 1
+        reach = math.ceil((half + 1) * math.hypot(1, high / max(1, wide)))
+        for x in range(max(0, int(x1 - half)), min(width, int(x2 + half) + 1)):
+            middle = y1 + max(0, min(1, (x + .5 - x1) / max(1, wide))) * high
             for y in range(max(0, int(middle) - reach), min(height, int(middle) + reach + 1)):
-                cover = max(0, min(1, thick / 2 - abs(y + .5 - middle) * flat + .5))
+                along = max(0, min(1, ((x + .5 - x1) * wide + (y + .5 - y1) * high) / long))  # The closest point of the line.
+                away = math.hypot(x + .5 - x1 - along * wide, y + .5 - y1 - along * high)
                 place = 4 * (y * width + x) + 3
-                pixels[place] = max(pixels[place], round(255 * cover))
+                pixels[place] = max(pixels[place], round(255 * max(0, min(1, half - away + .5))))
     return png(width, height, bytes(pixels))
 
 
