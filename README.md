@@ -1,6 +1,6 @@
 # First Back
 
-A desktop companion for League of Legends. It runs in its own window next to the game, suggests your next item from the live match, helps in champ select, scores your finished games by role and champion, and shows you what to improve.
+A desktop companion for League of Legends. It runs in its own window next to the game or as an overlay on top of it, suggests your next item from the live match, helps in champ select, scores your finished games by role and champion, and shows you what to improve.
 
 The name comes from the first time you go back to base in a match: the moment when you decide what to buy.
 
@@ -14,6 +14,12 @@ The name comes from the first time you go back to base in a match: the moment wh
 - Reads every player's items, level, kills, deaths, assists and CS, and works out how strong everybody is.
 - Shows 2 to 3 items to build next, each with a short reason. The strongest enemies count most.
 - You decide: pick another item, and the app works with your choice.
+
+**On top of the game**
+- **Ctrl + X** opens and closes the page In match as an overlay, so you do not need a second screen.
+- On the page **Overlay** you change the key, how solid it is, whether clicks go through to the game, and its place. Drag the bar at its top to move it, and the corner at the bottom right to change its size.
+- It is only there while you look at the game, and the key is only taken during that time. The game keeps the keyboard.
+- League has to run in Borderless or Windowed (Settings, Video, Window Mode).
 
 **After the match**
 - Match history with an AI score from 0 to 100. It looks at 59 numbers in 16 areas: farm, levels and gold against your own opponent, 1v1 kills, team fights, what every death cost, dragons, stolen monsters, towers, vision and more. You are compared with real players who play the same role and the same type of champion: with 4,400 that came with the app, or with your own rank when you have a Riot key.
@@ -40,6 +46,7 @@ You do not need Python or anything else. When there is a new version, a gold **U
 ## What it does not do
 
 - It never reads the game's memory and never plays for you. It does not buy items, pick champions or press keys.
+- The overlay is a normal window that Windows keeps above the game. Nothing is put into the game.
 - No alerts for power spikes, enemy ultimates or summoner spells, and it does not tell you where to go.
 - It does not save the names of other players.
 
