@@ -16,7 +16,8 @@ The name comes from the first time you go back to base in a match: the moment wh
 - You decide: pick another item, and the app works with your choice.
 
 **After the match**
-- Match history with an AI score from 0 to 100. You are compared with real players of your rank who play the same role and the same type of champion, in up to ten areas: objectives, kills and assists, staying alive, early game, farm, vision, damage and more.
+- Match history with an AI score from 0 to 100. It looks at 59 numbers in 16 areas: farm, levels and gold against your own opponent, 1v1 kills, team fights, what every death cost, dragons, stolen monsters, towers, vision and more. You are compared with real players of your rank who play the same role and the same type of champion.
+- Plus and minus: every kill, death, tower and big monster with what it was worth for your team, and your team's chance to win minute by minute. So you also see who carried the game.
 - What was good, what was bad and what to improve, with the numbers of your own game.
 - A progress report after every 5 games: what got better and what got worse.
 - How to improve: your biggest problems with examples, clear steps and one goal at a time.
@@ -41,7 +42,7 @@ It only uses Riot's official APIs, the data of your own League client, and Data 
 
 ## Your files
 
-Your games, your settings and your key stay in the folder of the app. The `.gitignore` keeps them out of this repository.
+Your games, your settings and your key stay in the folder of the app. The `.gitignore` keeps them out of this repository. What Riot told about your own games is kept in the folder `games`, about 40 KB for each one, without the names of other players. So a new version of the app can score them again without reading them again.
 
 ## Fonts and icons
 

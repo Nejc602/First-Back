@@ -32,6 +32,7 @@ import builds
 import champ_select
 import desktop
 import item_logic
+import kept_games
 import look
 import match_coach
 import match_history
@@ -280,6 +281,7 @@ class App:
         self.games, self.shown_games, self.version = match_history.load_games(), [], 0
         self.history_results, self.history_wake, self.history_note = queue.Queue(), threading.Event(), "Loading your games..."
         self.own_found, self.ids_before, self.lane_cache = queue.Queue(), None, {}
+        self.steals, self.last_steals = [], (0, [])  # Seconds of the running match, and of the one that just ended.
         # The key is not None at first, so the scores are worked out once after every start.
         self.my_rank, self.compared, self.standard_key = real_games.rank_of(match_history.my_tier()), 0, "new"
         self.rank, self.shown_key = match_history.my_rank(), None
@@ -580,6 +582,8 @@ class App:
     def history_worker(self):
         """Keeps your finished games up to date in the background, but never during a match."""
         games = [dict(g) for g in self.games]  # This part of the app owns the games. The window gets copies.
+        if games:
+            kept_games.forget(g["id"] for g in games)
         while not self.stop.is_set():
             just_ended = time.time() - self.match_end < AFTER_MATCH[0]
             self.history_wake.wait(AFTER_MATCH[1] if just_ended else HISTORY_SECONDS)
@@ -595,7 +599,7 @@ class App:
 
     def refresh_games(self, games):
         """Add new games from Riot and from the League client, and keep LP and scores right. Returns (games, note)."""
-        found, changed, problem = [], False, None
+        found, changed, problem = match_history.read_kept(games, self.info["champions"], self.info["items"]), False, None
         while not self.own_found.empty():
             found.append(self.own_found.get())
         if found:
@@ -611,6 +615,7 @@ class App:
             except (OSError, ValueError) as error:  # The client is starting or closing. It is tried again in a minute.
                 problem = f"{type(error).__name__}: {error}"
             self.my_rank = real_games.rank_of(match_history.my_tier())
+        changed = self.add_steals(games) or changed
         if self.compare_with_players(games) or changed:
             for game in games:
                 match_history.rescore(game)
@@ -629,6 +634,16 @@ class App:
             note = "Open League to load your games."
         return games, note
 
+    def add_steals(self, games):
+        """Tell the match that just ended which big monsters were stolen. True when that was new."""
+        ended, steals = self.last_steals
+        game = next((g for g in games if abs(g["when"] / 1000 + (g.get("seconds") or g["minutes"] * 60) - ended) < 300), None)
+        if not steals or not game or game.get("steals"):
+            return False
+        game["steals"] = steals
+        match_history.mark_steals(game)
+        return True
+
     def compare_with_players(self, games):
         """Use real players of your rank for the AI score, once enough of their games are read. True when that changed."""
         if time.time() - self.compared < 60:
@@ -636,7 +651,8 @@ class App:
         self.compared, above = time.time(), real_games.rank_above(self.my_rank)
         try:
             # Not after every single game, only in a few steps, so your scores do not change all the time.
-            games = real_games.games_per_rank()
+            games = real_games.games_per_rank(real_games.ALL_NUMBERS)
+            ai_score.wait_for((self.my_rank, games.get(self.my_rank, 0), real_games.STANDARD_ENOUGH) if self.my_rank else None)
             steps = [sum(games.get(rank, 0) >= step for step in (50, 100, 200, 350, 500)) for rank in (self.my_rank, above)]
             key = (self.my_rank, *steps) if steps[0] else None
             if key == self.standard_key:
@@ -718,8 +734,9 @@ class App:
             return None
 
     def complete_games(self):
-        """The numbers of your games that already have everything Riot tells."""
-        return {g["id"] for g in self.games if g.get("source") == "riot" and g.get("detail") == match_history.DETAIL}
+        """The numbers of your games that already have everything Riot tells, or that are kept on this PC to be read again."""
+        kept = kept_games.numbers()
+        return {g["id"] for g in self.games if g.get("source") == "riot" and g.get("detail") == match_history.DETAIL or g["id"] in kept}
 
     def own_game_found(self, match, timeline, my_id, left):
         info = (match or {}).get("info") or {}
@@ -727,6 +744,7 @@ class App:
                 and len(info.get("participants") or []) == 10):
             try:
                 game, frames, number = match_history.from_riot(match, timeline, my_id)
+                kept_games.save(match, timeline, number)
                 self.own_found.put(match_history.read_game(game, frames, number, self.info["champions"], self.info["items"],
                                                            "riot"))
             except (KeyError, TypeError, StopIteration, ValueError) as error:  # Skip this game and go on.
@@ -812,11 +830,14 @@ class App:
                 was_in_match, self.in_match = self.in_match, bool(data) and not result["sample"]
                 if was_in_match and not self.in_match:
                     self.match_end, self.ids_before = time.time(), {g["id"] for g in self.games}
+                    self.last_steals = self.match_end, self.steals
                     self.history_wake.set()
                     if self.reader:
                         self.reader.look_again()
                 if data:
                     result["game"] = self.study_game(data, info)
+                    self.steals = [round(e.get("EventTime") or 0) for e in (data.get("events") or {}).get("Events") or []
+                                   if str(e.get("Stolen")).lower() == "true"]
                 if result["sample"]:
                     result["select"] = champ_select.make_sample("Bot")
                 elif not data:

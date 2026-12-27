@@ -6,6 +6,7 @@ match_history_problem.json
 rank_history.json
 progress.json
 real_games.db*
+games/
 error_log.txt
 
 # Downloaded by the app on every PC

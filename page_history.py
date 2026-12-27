@@ -1,33 +1,50 @@
-"""Match history: your finished games as big rows. A click opens a game and shows how you did in every area, what was good, what was
-bad and what to improve."""
+"""Match history: your finished games as big rows. A click opens a game in three parts: the review in words, every number behind the
+AI score, and every moment of the game with its plus or minus."""
 
 import ai_score
 import match_coach
 import progress
 from ai_score import who_carried
+from game_story import LEAD
 from look import mix
-from match_history import clock, day, length_text, signed
+from match_history import PEOPLE, clock, day, length_text, my_row, signed
 from parts import MARGIN, Board
-from review import count, review, taken
+from review import count, join, review, taken
 
 SHOWN = 25  # Games at first. More with a button.
 REVIEW = (("good", "What was good", "win", "check", "Nothing stood out."),
           ("bad", "What was bad", "loss", "close", "No big mistakes."),
           ("improve", "What to improve", "title", "improve", "Keep playing like this."))
 ROW = 88
+PARTS = [("Review", "review", "check"), ("Every number", "numbers", "list"), ("Plus and minus", "moments", "improve")]
+MOMENTS = 8  # So many good and bad moments at first. All with a button.
+ON_CURVE = 3  # Moments from so many points on are shown on the curve.
+DRAGONS = {"FIRE_DRAGON": "Infernal Dragon", "WATER_DRAGON": "Ocean Dragon", "AIR_DRAGON": "Cloud Dragon", "EARTH_DRAGON": "Mountain Dragon",
+           "HEXTECH_DRAGON": "Hextech Dragon", "CHEMTECH_DRAGON": "Chemtech Dragon", "ELDER_DRAGON": "Elder Dragon"}
+MONSTERS = {"dragons": "dragon", "elder": "Elder Dragon", "heralds": "Rift Herald", "grubs": "Void Grub", "barons": "Baron"}
+BUILDINGS = {"outer": "outer tower", "inner": "inner tower", "base": "inhibitor tower", "nexus": "Nexus tower", "inhibitor": "inhibitor"}
+ONE = {"dragons": "a dragon", "elder": "the Elder Dragon", "heralds": "the Rift Herald", "grubs": "a Void Grub", "barons": "Baron",
+       "outer": "an outer tower", "inner": "an inner tower", "base": "an inhibitor tower", "nexus": "a Nexus tower", "inhibitor": "an inhibitor"}
+WHERE = {"TOP_LANE": "top", "MID_LANE": "mid", "BOT_LANE": "bot"}
+SIGNS = {"dragons": "dragon", "elder": "dragon", "heralds": "herald", "grubs": "grubs", "barons": "baron"}
+
+
+def points_text(points):
+    """+4.0 or \u22124.0."""
+    return f"{points:+.1f}".replace("-", "\u2212")
 
 
 class HistoryPage:
     title, icon = "Match history", "history"
 
     def __init__(self, app):
-        self.app, self.open, self.touched, self.shown = app, None, False, SHOWN
+        self.app, self.open, self.touched, self.shown, self.part, self.every = app, None, False, SHOWN, "review", False
         self.places = {}
         self.board = Board(app.stage, app, self.paint)
 
     def refresh(self):
         app = self.app
-        self.board.show((app.version, self.open, self.touched, self.shown, app.history_note, app.goal_message, repr(app.settings["goal"]),
+        self.board.show((app.version, self.open, self.touched, self.shown, self.part, self.every, app.history_note, app.goal_message, repr(app.settings["goal"]),
                          app.use_sample, len(app.champions), ai_score.score_note(), app.new_report()))
 
     def escape(self):
@@ -42,12 +59,21 @@ class HistoryPage:
 
     def click(self, number):
         self.open = None if self.opened() == number else number
-        self.touched = True
+        self.touched, self.every = True, False
+        self.refresh()
+
+    def choose(self, part):
+        """Another part of the open game."""
+        self.part = part
+        self.refresh()
+
+    def show_all(self):
+        self.every = not self.every
         self.refresh()
 
     def open_game(self, number):
         """Show this game, for example right after a match."""
-        self.open, self.touched = number, True
+        self.open, self.touched, self.part = number, True, "review"
         self.board.go_to(0)
 
     def more(self):
@@ -194,39 +220,46 @@ class HistoryPage:
                f"{who_carried(g)}.")
         b.put(right - 20, y + 40, length_text(g), "strong", "text", "e")
         b.put(right - 20, y + 62, day(g), "small", "quiet", "e")
-        end = self.review(b, x, y + ROW, wide, g) if on else y + ROW
+        end = self.opened_game(b, x, y + ROW, wide, g) if on else y + ROW
         b.button_card(x, y, wide, end - y, f"Game {g['id']}", lambda i=g["id"]: self.click(i), 12, "panel", None,
                       lit="panel" if on else mix("panel", "raised", .5), under=start, below=below)
         return end
 
-    def review(self, b, x, y, wide, g):
-        """How you did in every area, what was good, bad and what to improve, with your items and your goal."""
-        result, tops, edge = review(g, self.app.champions), [], 24
+    def opened_game(self, b, x, y, wide, g):
+        """What is under the row of the open game."""
+        edge, more = 24, bool(g.get("moments"))  # Older games and ARAM only have the review.
         b.line(x + edge, y, x + wide - edge, y)
-        half = round(wide * .42)
-        # On the left the score in words and your items.
-        a = y + 34
-        b.put(x + edge, a, who_carried(g), "page")
+        if more:
+            b.chips(x + edge, y + 16, PARTS, self.part, self.choose)
+        b.button(x + wide - edge, y + 16, "Death map of this game", lambda: self.app.pages["map"].show_game(g), "quiet", "map", "e", 34)
+        y += 66
+        part = {"numbers": self.numbers, "moments": self.moments}.get(self.part if more else "", self.review)
+        return part(b, x + edge, y, wide - 2 * edge, g) + 14
+
+    def review(self, b, x, y, wide, g):
+        """Who carried, how the score is made, what was good, bad and what to improve, with your items and your goal."""
+        result, tops, half = review(g, self.app.champions), [], round(wide * .42)
+        # On the left the score in words, your items and your team.
+        b.put(x, y + 16, who_carried(g), "page")
         who = g.get("group")
         text = f"AI score {g['score']}: better than {g['score']} of 100 {who}. " if who else f"AI score {g['score']} of 100. "
         text += f"Your teammates averaged {g['team_score']}. You were number {g['place']} of the {g['players']} players in this game."
         if g.get("lp"):
             text += f" {g['lp']['before']} to {g['lp']['rank']}."
-        a = b.write(x + edge, a + 10, text, "body", "quiet", half - edge - 20) + 18
+        a = b.write(x, y + 26, text, "body", "quiet", half - 20) + 18
         for n, item in enumerate((g.get("items") or [])[:6]):
-            left = x + edge + 62 * n
+            left = x + 62 * n
             b.picture(left, a, "item", item["id"], 38, tip=f"{item['name']}, finished at {clock(item['minute'])}")
             b.put(left + 19, a + 54, clock(item["minute"]), "small", "quiet", "center")
-        a += 70 if g.get("items") else 0
-        b.button(x + edge - 15, a, "Death map of this game", lambda: self.app.pages["map"].show_game(g), "quiet", "map")
-        a += 44
-        c = self.areas(b, x + half + 20, y + 18, wide - half - 20 - edge, g)
+        a += 74 if g.get("items") else 0
+        a = self.team(b, x, a, half - 20, g)
+        c = self.areas(b, x + half + 20, y, wide - half - 20, g)
         y = max(a, c) + 8
-        b.line(x + edge, y, x + wide - edge, y)
+        b.line(x, y, x + wide, y)
         y += 14
-        space = (wide - 2 * edge) / 3
+        space = wide / 3
         for n, (key, title, color, icon, empty) in enumerate(REVIEW):
-            left = x + edge + space * n
+            left = x + space * n
             b.put(left, y + 18, title, "name", color)
             top = y + 32
             for text in result[key] or [empty]:
@@ -236,21 +269,55 @@ class HistoryPage:
         y = max(tops) + 8
         text, color = self.goal_text(g)
         if text:
-            b.card(x + edge, y, wide - 2 * edge, 40, 8, "back")
-            b.icon(x + edge + 14, y + 12, "goal", color, 16)
-            b.put(x + edge + 40, y + 25, text, "strong", color, width=wide - 130)
+            b.card(x, y, wide, 40, 8, "back")
+            b.icon(x + 14, y + 12, "goal", color, 16)
+            b.put(x + 40, y + 25, text, "strong", color, width=wide - 82)
             y += 52
-        return y + 12
+        return y
+
+    def team(self, b, x, y, wide, g):
+        """What every player of your team was worth: all plus and minus together, as bars from the middle, and the AI score."""
+        people, scores = [dict(zip(PEOPLE, row)) for row in g.get("people") or []], g.get("scores")
+        if not scores or people[g["me"]].get("plus") is None:
+            return y
+        mates = [(p, scores[n], n == g["me"]) for n, p in enumerate(people) if p["team"] == people[g["me"]]["team"]]
+        most = max(20, *(abs(p["plus"] + p["minus"]) for p, _, _ in mates))
+        b.put(x, y + 14, "Your team", "strong", "text")
+        b.put(x + wide - 52, y + 14, "plus and minus", "small", "dim", "e")
+        b.put(x + wide, y + 14, "score", "small", "dim", "e")
+        b.area(x, y, x + wide, y + 22, tip="Plus and minus: how much the kills, towers, big monsters and farm of a player helped to win, minus "
+               "what the deaths cost, in percent of the chance to win. Junglers and carries usually have more than supports. The AI score "
+               "compares everyone with players of the same role.")
+        y += 26
+        left, right = x + 142, x + wide - 112
+        middle = (left + right) / 2
+        for p, score, mine in mates:
+            net = p["plus"] + p["minus"]
+            long = (right - left) / 2 * abs(net) / most
+            b.champion(x, y + 1, p["champion"], 24, ring="gold" if mine else None)
+            b.put(x + 32, y + 18, "You" if mine else self.app.champions.get(p["champion"], {}).get("name", p["champion"]),
+                  "strong" if mine else "small", "text" if mine else "quiet", width=104)
+            b.card(left, y + 10, right - left, 6, 3, "raised")
+            if long >= 2:
+                b.card(middle if net > 0 else middle - long, y + 10, long, 6, min(3, long / 2), "win" if net > 0 else "loss")
+            b.line(middle, y + 7, middle, y + 19, "quiet")
+            b.put(x + wide - 52, y + 18, points_text(net), "strong", "win" if net > 0 else "loss", "e")
+            b.put(x + wide, y + 18, score, "strong", "gold" if mine else "text", "e")
+            b.area(x, y - 1, x + wide, y + 25, tip=f"{points_text(p['plus'])} for good moments, {points_text(p['minus'])} for bad ones. "
+                   f"{p['kills']}/{p['deaths']}/{p['assists']}, {p['farm']} CS.")
+            y += 28
+        return y + 6
 
     def areas(self, b, x, y, wide, g):
         """Every area of the AI score as a bar, the ones that count most first. The thin line is the average player."""
-        rows = sorted((a for a in g.get("areas") or [] if a[2]), key=lambda a: -a[2])
+        rows = sorted((a for a in ai_score.areas_in(g) if a[2]), key=lambda a: -a[2])
         if not rows:
             return y
         b.put(x, y + 14, "How the score is made", "strong", "text")
         b.put(x + wide, y + 14, "50 is average", "small", "dim", "e")
-        y += 30
-        track, long = x + 148, wide - 148 - 40
+        y += 28
+        track, long = x + 172, wide - 172 - 40
+        behind = {area: numbers for area, _, _, numbers in ai_score.details(g, PEOPLE)}
         for area, percent, weight in rows:
             name = ai_score.AREAS[area][0]
             color = "win" if percent >= 65 else "loss" if percent <= 35 else "title"
@@ -258,21 +325,169 @@ class HistoryPage:
             b.bar(track, y + 5, long, 8, percent / 100, color, "raised")
             b.line(track + long / 2, y + 2, track + long / 2, y + 16, "quiet")
             b.put(x + wide, y + 14, percent, "strong", color if color != "title" else "text", "e")
-            b.area(x, y - 4, x + wide, y + 20, tip=f"{name} counts {weight} of 100 for your role and champion. You did better here than "
-                   f"{percent} of 100 {g.get('group') or 'players in your role'}." + self.behind(g, area))
-            y += 24
+            b.area(x, y - 3, x + wide, y + 20, tip=f"{name} counts {weight} of 100 for your role and champion. You did better here than "
+                   f"{percent} of 100 {g.get('group') or 'players in your role'}.\n" + "\n".join(
+                       f"{number}: {you}" + (f" (usual {usual})" if usual else "") for number, you, usual, _ in behind.get(area, ())))
+            y += 23
         return y + 6
 
-    def behind(self, g, area):
-        """The numbers behind one area, for its hint."""
-        if area == "objectives" and g.get("objectives"):
-            return f" You helped to take {taken(g) or 'nothing'}."
-        if area == "vision":
-            return f" Vision score {g['vision']}, {count(g['control_wards'], 'control ward')}, {count(g.get('cleared') or 0, 'enemy ward')} cleared."
-        if area == "early" and g["lead"].get("15"):
-            lead = g["lead"]["15"]
-            return f" {signed(lead['gold'])} gold and {signed(lead.get('xp', 0))} XP next to your opponent at 15 minutes."
-        return ""
+    # ----- Every number -----
+
+    def numbers(self, b, x, y, wide, g):
+        """All numbers behind the AI score in cards, one for every area."""
+        who = f"the average of {g['group']}" if g.get("group") else "our own average, until enough real games are read"
+        found = ai_score.details(g, PEOPLE)
+        total = sum(len(numbers) for _, _, _, numbers in found)
+        y = b.write(x, y, f"{total} numbers in {len(found)} areas make the AI score of {g['score']}. Usual is {who}. The last column says how many of "
+                    "100 did worse than you.", "body", "quiet", wide) + 14
+        space, ends = (wide - 16) / 2, [y, y]
+        for area, percent, weight, numbers in found:
+            column = ends.index(min(ends))
+            left, top, start = x + column * (space + 16), ends[column], b.mark()
+            color = "win" if percent >= 65 else "loss" if percent <= 35 else "text"
+            b.put(left + 16, top + 27, ai_score.AREAS[area][0], "strong", "title", width=space - 190)
+            for right, word in ((126, "you"), (64, "usual")):
+                b.put(left + space - right, top + 27, word, "tiny", "dim", "e")
+            b.put(left + space - 16, top + 28, percent, "name", color, "e")
+            line = top + 40
+            for number, you, usual, points in numbers:
+                shade = "win" if points >= 65 else "loss" if points <= 35 else "text"
+                b.line(left + 16, line, left + space - 16, line)
+                b.put(left + 16, line + 18, number, "small", "text", width=space - 194)
+                b.put(left + space - 126, line + 18, you, "strong", "text", "e")
+                b.put(left + space - 64, line + 18, usual, "small", "quiet", "e")
+                b.put(left + space - 16, line + 18, points, "strong", shade, "e")
+                line += 26
+            b.card(left, top, space, line + 8 - top, 10, "back", under=start)
+            b.area(left, top, left + space, top + 38, tip=f"This area counts {weight} of 100 for your role and champion. All of it together was better "
+                   f"than {percent} of 100 {g.get('group') or 'players in your role'}.")
+            ends[column] = line + 20
+        return max(ends)
+
+    # ----- Plus and minus -----
+
+    def moments(self, b, x, y, wide, g):
+        """The chance to win minute by minute, and what you gained and lost for your team."""
+        moments, good, bad = g["moments"], [], []
+        for m in moments:
+            (good if m["points"] > 0 else bad if m["points"] < 0 else []).append(m)
+        me = my_row(g)
+        plus, minus = me["plus"], me["minus"]
+        y = self.chance(b, x, y, wide, g) + 22
+        text = (f"{points_text(plus)} from {count(len(good), 'good moment')} and {points_text(minus)} from {count(len(bad), 'bad one')}: "
+                f"{points_text(plus + minus)} together.")
+        b.put(x, y + 16, text, "name")
+        y = b.write(x, y + 26, "The points say how much a moment changed your team's chance to win, in percent. That was measured in 24,912 ranked "
+                    "games. In a close game everything counts more. Vision, crowd control and healing have no moment of their own, so they only "
+                    "count in the AI score.", "body", "quiet", wide) + 18
+        space, ends = (wide - 32) / 2, []
+        for column, (title, some, color, empty) in enumerate((("What you gained", good, "win", "No good moments."),
+                                                              ("What you lost", bad, "loss", "No bad moments."))):
+            left, top = x + column * (space + 32), y
+            b.put(left, top + 14, title, "name", color)
+            top += 28
+            some = sorted(some, key=lambda m: -abs(m["points"]))
+            for m in some if self.every else some[:MOMENTS]:
+                b.line(left, top, left + space, top)
+                kind, name, title, detail = self.moment(m, g)
+                if kind == "champion":
+                    b.champion(left, top + 9, name, 28)
+                else:
+                    b.card(left, top + 9, 28, 28, 14, "raised")
+                    b.icon(left + 6, top + 15, name, color, 16)
+                b.put(left + 40, top + 21, title, "strong", "text", width=space - 100)
+                end = b.write(left + 40, top + 26, detail, "small", "quiet", space - 100)
+                b.put(left + space, top + 28, points_text(m["points"]), "name", color, "e")
+                top = max(top + 47, end + 8)
+            if not some:
+                b.put(left, top + 14, empty, "body", "quiet")
+                top += 24
+            ends.append(top)
+        y = max(ends) + 6
+        if max(len(good), len(bad)) > MOMENTS:
+            b.button(x, y, "Show only the biggest" if self.every else f"Show all {len(good) + len(bad)} moments", self.show_all, "plain")
+            y += 46
+        return y
+
+    def moment(self, m, g):
+        """One moment in words: ("champion" or "icon", which one, title, details)."""
+        names, kind = self.app.champions, m["kind"]
+        when = f"{m['at'] // 60}:{m['at'] % 60:02d}"
+
+        def name(key):
+            return names.get(key, {}).get("name", key)
+
+        if kind in ("kill", "assist"):
+            title = f"You killed {name(m['who'])}{' 1v1' if m['rival'] or m['n'] == 1 else ''}" if kind == "kill" else f"You helped to kill {name(m['who'])}"
+            words = [when, f"{m['share']}% of the damage was yours" if m["n"] > 1 else "nobody helped you"]
+            if m["n"] > 1:
+                words.append(f"{m['n']} of you took part")
+            if m.get("gold"):
+                words.append(f"{m['gold']} shutdown gold")
+            return "champion", m["who"], title, ", ".join(words) + "."
+        if kind == "death":
+            title = f"{name(m['who'])} killed you{' 1v1' if m['n'] == 1 else ''}" if m["who"] else "A tower or a monster killed you"
+            words = [when, *([f"{m['n']} enemies took part"] if m["n"] > 1 else []), "in a team fight" if m["fight"] else "outside of a team fight"]
+            if m.get("gold"):
+                words.append(f"{m['gold']} shutdown gold for them")
+            detail = ", ".join(words) + "."
+            if m["cost"]:
+                lost = {what: m["cost"].count(what) for what in dict.fromkeys(m["cost"])}
+                detail += " While you were dead they took " + join([
+                    count(n, {**MONSTERS, **BUILDINGS}[what]) if n > 1 else ONE[what] for what, n in lost.items()]) + "."
+            return ("champion", m["who"], title, detail) if m["who"] else ("icon", "death", title, detail)
+        if kind == "monster":
+            thing = DRAGONS.get(m["which"]) or MONSTERS[m["what"]]
+            title = f"You stole the {thing}" if m.get("stolen") else f"Your team took {'a' if m['what'] == 'grubs' else 'the'} {thing}"
+            words = [when, "you took it alone" if m["n"] == 1 else f"{m['n']} of you took part" + (", the last hit was yours" if m["last"] else "")]
+            if m["soul"]:
+                words.append("it was the Dragon Soul")
+            return "icon", "steal" if m.get("stolen") else SIGNS[m["what"]], title, ", ".join(words) + "."
+        if kind == "building":
+            lane = WHERE.get(m["lane"]) if m["what"] != "nexus" else None
+            title = f"Your team took {'the' if m['what'] != 'nexus' else 'a'} {BUILDINGS[m['what']]}{f' in {lane}' if lane else ''}"
+            words = [when, "you took it alone" if m["n"] == 1 else f"{m['n']} of you took part"] + (["the first tower of the game"] if m["first"] else [])
+            return "icon", "inhibitor" if m["what"] == "inhibitor" else "tower", title, ", ".join(words) + "."
+        if kind == "farm":
+            rival = name(g["rival"]["champion"]) if g.get("rival") else "your opponent"
+            when = f"after minute {LEAD}" if m["part"] else f"until minute {min(LEAD, int(g['minutes']))}"
+            return "icon", "farm", f"{abs(m['cs'])} CS {'more' if m['cs'] >= 0 else 'less'} than {rival}", f"In the minutes {when}." if m["part"] else f"From the start {when}."
+        if kind == "plates":
+            return "icon", "plates", f"You took {count(m['n'], 'turret plate')}", "120 gold for each one. The times are not told."
+        if kind == "steal":
+            return "icon", "steal", f"You stole {count(m['n'], 'big monster')}", "The enemy did not get it either, so it counts twice."
+        return "icon", "steal", f"The enemy stole {count(m['n'], 'big monster')}", "Taken away while your team fought for it."
+
+    def chance(self, b, x, y, wide, g):
+        """The chance of your team to win after every minute, with your biggest moments on it."""
+        chances, high = g["chances"], 168
+        b.put(x, y + 14, "Your team's chance to win", "name")
+        b.put(x + wide, y + 14, f"{'Won' if g['win'] else 'Lost'} at {length_text(g)}", "body", "win" if g["win"] else "loss", "e")
+        y += 30
+        left, right, last = x + 44, x + wide - 8, max(g["minutes"], len(chances) - 1)
+
+        def place(minute, share):
+            return left + (right - left) * minute / last, y + 10 + (high - 20) * (1 - share / 100)
+
+        b.card(x, y, wide, high + 26, 10, "back")
+        for share in (0, 50, 100):
+            b.line(left, place(0, share)[1], right, place(0, share)[1], "quiet" if share == 50 else "line")
+            b.put(left - 8, place(0, share)[1] + 4, f"{share}%", "tiny", "dim", "e")
+        for minute in range(5, int(last) + 1, 5):
+            b.put(place(minute, 0)[0], y + high + 14, minute, "tiny", "dim", "center")
+        points = [place(min(last, n), share) for n, share in enumerate(chances)]
+        if len(points) > 1:
+            b.image(left, y, b.shapes.curve(round(right - left), high, tuple((round(px - left, 1), round(py - y, 1)) for px, py in points), "gold", 2.5))
+        for m in (m for m in g["moments"] if abs(m["points"]) >= ON_CURVE and m["kind"] in ("kill", "assist", "death", "monster", "building")):
+            minute = m["at"] / 60
+            n = min(len(chances) - 1, int(minute))
+            after = chances[min(len(chances) - 1, n + 1)]
+            px, py = place(min(last, minute), chances[n] + (after - chances[n]) * (minute - n))
+            size = 10 if abs(m["points"]) >= 2 * ON_CURVE else 8
+            b.card(px - size / 2, py - size / 2, size, size, size / 2, "win" if m["points"] > 0 else "loss", "back", 1)
+            _, _, title, detail = self.moment(m, g)
+            b.area(px - 8, py - 8, px + 8, py + 8, tip=f"{points_text(m['points'])}  {title}. {detail}")
+        return y + high + 26
 
     def goal_text(self, g):
         """(what this game did for your goal, color), or (None, None)."""

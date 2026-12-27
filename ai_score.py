@@ -1,8 +1,8 @@
 """The AI score: how well you played one game, next to real players with the same role and the same type of champion.
 
-It looks at up to ten areas: kills and assists, staying alive, damage, farm with gold and XP, objectives, vision, the early
-game, and for some champions also the front line, crowd control and healing. Every role and every type of champion has its own
-weights: a tank in the jungle needs little damage, but objectives count a lot.
+It looks at every number that Riot tells about a finished game and its minutes: NUMBERS has them all. They are put together into
+areas (AREAS), for example your farm, you against your opponent, team fights, dragons and Baron, vision. Every role and every type
+of champion has its own weights: a tank in the jungle needs little damage, but big monsters count a lot.
 Every number is worth the share of real players who did worse. The score works the same way: 62 means that 62 of 100 such
 players had a worse game, so 50 is average. The win or loss itself does not count.
 Until enough real games are read (real_games.py), and in ARAM, our own averages are used instead.
@@ -39,88 +39,227 @@ def type_of(champion):
 
 # ---------- What counts ----------
 
-# Every area with its numbers, and how much each number counts inside the area.
-AREAS = {
-    "fights": ("Kills and assists", {"takedowns": 1, "fights": 1}),
-    "alive": ("Staying alive", {"deaths": 1}),
-    "damage": ("Damage", {"damage": 1}),
-    "income": ("Farm, gold and XP", {"farm": 2, "gold": 1, "xp": 1}),
-    "objectives": ("Objectives", {"monsters": 2, "towers": 1, "tower_damage": 1}),
-    "vision": ("Vision", {"vision": 2, "wards": 1, "cleared": 1}),
-    "early": ("Early game", {"early": 1, "lead": 1, "xp_lead": 1}),
-    "front": ("Front line", {"front": 1}),
-    "control": ("Crowd control", {"control": 1}),
-    "help": ("Healing and shields", {"help": 1}),
+# Every number: what it is called, how it is written, and per how many minutes it is compared. With 10 or 1 the window shows it for
+# the whole game, so 6 deaths stay 6 deaths, and only the comparison is fair for short and long games. 0 means as it is.
+NUMBERS = {
+    "impact": ("Plus and minus of all your moments", "{:+.1f}", 0),
+    "takedowns": ("Kills and assists", "{:.0f}", 10),
+    "fights": ("Part of your team's kills", "{:.0%}", 0),
+    "kill_work": ("Your damage in your team's kills", "{:.0%}", 0),
+    "shutdown": ("Shutdown gold you took", "{:,.0f}", 10),
+    "special": ("Multikills and outnumbered kills", "{:.0f}", 10),
+    "deaths": ("Deaths", "{:.0f}", 10),
+    "dead_time": ("Part of the game you were dead", "{:.0%}", 0),
+    "given": ("Gold the enemy got for killing you", "{:,.0f}", 10),
+    "caught": ("Deaths outside of team fights", "{:.0f}", 10),
+    "costly": ("Deaths that cost a tower or monster", "{:.0f}", 10),
+    "damage": ("Part of your team's damage", "{:.0%}", 0),
+    "dpm": ("Damage per minute", "{:,.0f}", 0),
+    "dpg": ("Damage for every gold you had", "{:.2f}", 0),
+    "fight_there": ("Team fights you were part of", "{:.0%}", 0),
+    "fight_result": ("Kills your team was ahead in them", "{:+.1f}", 0),
+    "fight_first": ("Team fights in which you died first", "{:.0%}", 0),
+    "farm": ("CS per minute", "{:.1f}", 0),
+    "farm10": ("CS after 10 minutes", "{:.0f}", 0),
+    "gold": ("Gold per minute", "{:.0f}", 0),
+    "xp": ("XP per minute", "{:.0f}", 0),
+    "camps": ("CS taken from the enemy jungle", "{:.0f}", 10),
+    "cs_lead": ("CS ahead at minute 15", "{:+.0f}", 0),
+    "cs_end": ("CS ahead at the end", "{:+.0f}", 0),
+    "level_lead": ("Levels ahead on average", "{:+.1f}", 0),
+    "lead": ("Gold ahead at minute 15", "{:+,.0f}", 0),
+    "xp_lead": ("XP ahead at minute 15", "{:+,.0f}", 0),
+    "solo": ("1v1 kills minus 1v1 deaths", "{:+.0f}", 0),
+    "early": ("Kills and assists before minute 14", "{:.0f}", 0),
+    "early_deaths": ("Deaths before minute 14", "{:.0f}", 0),
+    "first_blood": ("Part of first blood", "yes", 0),
+    "lanes": ("Gold lead of your lanes at minute 15", "{:+,.0f}", 0),
+    "late_gold": ("Gold won on them per 10 min", "{:+,.0f}", 0),
+    "late_part": ("Part of the kills after minute 15", "{:.0%}", 0),
+    "late_deaths": ("Deaths per 10 min after minute 15", "{:.1f}", 0),
+    "monsters": ("Big monsters you helped with", "{:.0%}", 0),
+    "steals": ("Big monsters you stole", "{:.0f}", 0),
+    "lost_steals": ("Big monsters the enemy stole", "{:.0f}", 0),
+    "monster_damage": ("Damage to big monsters", "{:,.0f}", 10),
+    "crabs": ("Scuttle crabs", "{:.0f}", 10),
+    "towers": ("Towers you helped to take", "{:.0f}", 10),
+    "tower_damage": ("Damage to towers", "{:,.0f}", 1),
+    "plates": ("Turret plates", "{:.0f}", 10),
+    "inhibitors": ("Inhibitors you helped to take", "{:.0f}", 10),
+    "vision": ("Vision score", "{:.0f}", 1),
+    "wards": ("Control wards", "{:.0f}", 10),
+    "placed": ("All wards placed", "{:.0f}", 10),
+    "cleared": ("Enemy wards destroyed", "{:.0f}", 10),
+    "vision_lead": ("Vision score ahead of your opponent", "{:+.0f}", 1),
+    "before": ("Big monsters you warded before", "{:.0%}", 0),
+    "front": ("Part of the damage your team took", "{:.0%}", 0),
+    "soak": ("Damage you took for every death", "{:,.0f}", 0),
+    "control": ("Seconds of crowd control", "{:.0f}", 1),
+    "stops": ("Enemies stopped with crowd control", "{:.0f}", 10),
+    "setups": ("Crowd control that led to a kill", "{:.0f}", 10),
+    "help": ("Healing and shields for others", "{:,.0f}", 1),
+    "saves": ("Teammates saved from death", "{:.0f}", 10),
+    "dodged": ("Skillshots dodged", "{:.0f}", 10),
+    "hits": ("Skillshots hit", "{:.0f}", 10),
 }
-NO_FARM = {"gold": 1, "xp": 1}  # Supports do not farm.
-LESS_IS_BETTER = {"deaths"}
+LESS_IS_BETTER = {"deaths", "dead_time", "given", "caught", "costly", "fight_first", "early_deaths", "late_deaths", "lost_steals"}
 
-# How much every area counts, out of 100, in the order of AREAS. They follow what separates winners from losers, and good from
-# weak players, in 379,000 ranked results of the same role and type.
-WEIGHTS = {
-    "Top": {"tank": (15, 16, 5, 15, 10, 6, 12, 12, 9, 0), "fighter": (14, 17, 13, 20, 12, 5, 15, 4, 0, 0),
-            "assassin": (17, 16, 17, 20, 10, 5, 15, 0, 0, 0), "mage": (15, 17, 17, 20, 11, 5, 15, 0, 0, 0),
-            "marksman": (14, 18, 17, 21, 11, 4, 15, 0, 0, 0), "enchanter": (20, 16, 4, 14, 8, 9, 10, 0, 4, 15)},
-    "Jungle": {"tank": (18, 14, 3, 9, 20, 8, 12, 7, 9, 0), "fighter": (18, 16, 8, 12, 20, 8, 14, 4, 0, 0),
-               "assassin": (20, 16, 12, 13, 18, 7, 14, 0, 0, 0), "mage": (18, 16, 12, 12, 19, 8, 12, 0, 3, 0),
-               "marksman": (17, 16, 14, 15, 19, 6, 13, 0, 0, 0), "enchanter": (22, 14, 2, 9, 20, 10, 10, 0, 0, 13)},
-    "Mid": {"tank": (18, 16, 7, 14, 8, 8, 12, 8, 9, 0), "fighter": (17, 16, 15, 19, 9, 6, 15, 3, 0, 0),
-            "assassin": (20, 16, 16, 18, 8, 7, 15, 0, 0, 0), "mage": (16, 17, 18, 19, 8, 7, 15, 0, 0, 0),
-            "marksman": (15, 17, 18, 21, 9, 5, 15, 0, 0, 0), "enchanter": (22, 16, 4, 12, 8, 11, 10, 0, 4, 13)},
-    "Bot": {"tank": (18, 16, 6, 14, 9, 6, 11, 10, 10, 0), "fighter": (17, 17, 16, 19, 10, 5, 12, 4, 0, 0),
-            "assassin": (18, 17, 19, 20, 9, 5, 12, 0, 0, 0), "mage": (16, 18, 19, 19, 10, 5, 11, 0, 2, 0),
-            "marksman": (15, 18, 20, 22, 11, 4, 10, 0, 0, 0), "enchanter": (22, 17, 4, 12, 9, 8, 10, 0, 3, 15)},
-    "Support": {"tank": (20, 14, 3, 3, 6, 24, 9, 7, 14, 0), "fighter": (22, 15, 12, 5, 6, 22, 12, 3, 3, 0),
-                "assassin": (24, 15, 12, 6, 5, 22, 12, 0, 4, 0), "mage": (20, 17, 14, 6, 6, 23, 10, 0, 4, 0),
-                "marksman": (19, 17, 15, 7, 6, 22, 10, 0, 2, 2), "enchanter": (20, 18, 3, 3, 6, 24, 8, 0, 0, 18)},
+# These compare you with your opponent or both teams, so they are 0 on average.
+LEADS = {"cs_lead", "cs_end", "level_lead", "lead", "xp_lead", "solo", "lanes", "late_gold", "vision_lead", "fight_result"}
+
+# Every area with its numbers, and how much each number counts inside the area. What separates winners from losers more counts more:
+# checked with 379,000 results of ranked games and with 12,549 professional games, where the lead over the opponent is known too.
+AREAS = {
+    "impact": ("Plus and minus", {"impact": 1}),
+    "fights": ("Kills and assists", {"takedowns": 2.5, "fights": 1.5, "kill_work": 2, "shutdown": .5, "special": 1}),
+    "alive": ("Staying alive", {"deaths": 3, "caught": 1.5, "costly": 1.5, "dead_time": 1, "given": 1}),
+    "damage": ("Damage", {"damage": 1.5, "dpm": 1.5, "dpg": 1}),
+    "teamfights": ("Team fights", {"fight_there": 1.5, "fight_result": 1.5, "fight_first": 1}),
+    "income": ("Farm, gold and XP", {"farm": 3, "farm10": 1, "gold": 1.5, "xp": 1.5, "camps": 1.5}),
+    "rival": ("Against your opponent", {"cs_lead": 1.5, "cs_end": 1, "level_lead": 2, "lead": 2, "xp_lead": 1, "solo": 2}),
+    "early": ("First 14 minutes", {"early": 2, "early_deaths": 1.5, "first_blood": .5, "lanes": 1.5}),
+    "late": ("After minute 15", {"late_gold": 1.5, "late_part": 1, "late_deaths": 1}),
+    "monsters": ("Dragons, grubs and Baron", {"monsters": 3, "steals": 1, "lost_steals": .5, "monster_damage": 1, "crabs": .5}),
+    "towers": ("Towers", {"tower_damage": 2, "towers": 1, "plates": 1, "inhibitors": .5}),
+    "vision": ("Vision", {"vision": 2.5, "vision_lead": 2, "wards": 1, "cleared": 1, "placed": .5, "before": 1}),
+    "front": ("Front line", {"front": 2, "soak": 1}),
+    "control": ("Crowd control", {"control": 2, "stops": 1, "setups": 1}),
+    "help": ("Healing and shields", {"help": 3, "saves": 1}),
+    "skill": ("Skillshots", {"dodged": 1, "hits": 1}),
 }
+# Some numbers only say something about some roles.
+LANERS, FARMERS = ("Top", "Mid", "Bot"), ("Top", "Jungle", "Mid", "Bot")
+ONLY = {"camps": ("Jungle",), "crabs": ("Jungle",), "lost_steals": ("Jungle",), "monster_damage": ("Jungle", "Bot"),
+        "lanes": ("Jungle", "Support"), "farm": FARMERS, "farm10": FARMERS, "cs_lead": FARMERS, "cs_end": FARMERS}
+# These depend on the abilities of the champion most of all, so they are compared with players of the same champion.
+KIT = {"control", "stops", "setups", "help", "saves", "front", "hits"}
+NEEDS_SAME = {"hits"}  # Without enough players of the same champion this one is left out.
+
+# How much every area counts for the usual champions of a role ...
+ROLE_WEIGHTS = {
+    "Top": {"impact": 14, "fights": 9, "alive": 12, "damage": 9, "teamfights": 5, "income": 11, "rival": 15, "early": 5, "late": 4,
+            "monsters": 4, "towers": 6, "vision": 4, "skill": 2},
+    "Jungle": {"impact": 15, "fights": 12, "alive": 11, "damage": 6, "teamfights": 5, "income": 9, "rival": 8, "early": 8, "late": 4,
+               "monsters": 14, "towers": 3, "vision": 5},
+    "Mid": {"impact": 14, "fights": 11, "alive": 12, "damage": 11, "teamfights": 5, "income": 11, "rival": 14, "early": 5, "late": 4,
+            "monsters": 3, "towers": 3, "vision": 5, "skill": 2},
+    "Bot": {"impact": 14, "fights": 9, "alive": 13, "damage": 13, "teamfights": 6, "income": 14, "rival": 11, "early": 5, "late": 4,
+            "monsters": 3, "towers": 4, "vision": 3, "skill": 1},
+    "Support": {"impact": 10, "fights": 14, "alive": 12, "damage": 6, "teamfights": 7, "income": 2, "rival": 4, "early": 6, "late": 3,
+                "monsters": 4, "towers": 1, "vision": 22, "control": 3},
+}
+# ... and what a type of champion changes: (times, plus).
+TYPE_WEIGHTS = {
+    "tank": {"damage": (.4, 0), "income": (.9, 0), "front": (1, 9), "control": (1, 8)},
+    "fighter": {"front": (1, 4)}, "assassin": {"fights": (1.15, 0), "damage": (1.1, 0), "skill": (1, 1)},
+    "mage": {"damage": (1.15, 0), "control": (1, 2), "skill": (1, 1)}, "marksman": {"damage": (1.15, 0), "income": (1.1, 0)},
+    "enchanter": {"damage": (.3, 0), "help": (1, 15), "income": (.8, 0)},
+}
+
+
+def make_weights(role, kind):
+    """The weights of all areas for this role and type, 100 together."""
+    found = {area: ROLE_WEIGHTS[role].get(area, 0) for area in AREAS}
+    for area, (times, plus) in TYPE_WEIGHTS[kind].items():
+        found[area] = found[area] * times + plus
+    exact = {area: 100 * value / sum(found.values()) for area, value in found.items()}
+    whole = {area: int(value) for area, value in exact.items()}
+    for area in sorted(exact, key=lambda a: whole[a] - exact[a])[:100 - sum(whole.values())]:
+        whole[area] += 1  # The ones that lost most by rounding down.
+    return whole
+
+
+WEIGHTS = {role: {kind: make_weights(role, kind) for kind in TYPES} for role in ROLE_WEIGHTS}
 
 
 def weights_of(role, kind):
-    return dict(zip(AREAS, WEIGHTS[role][kind]))
+    return WEIGHTS[role][kind]
 
 
 IN_ARAM = ("fights", "alive", "damage", "income", "front", "control", "help")  # No lanes, no wards and no dragons there.
+ARAM_NUMBERS = ("takedowns", "fights", "deaths", "damage", "gold", "front", "control", "help")
 
 ROLE_NAMES = {"Top": "top laners", "Jungle": "junglers", "Mid": "mid laners", "Bot": "bot laners", "Support": "supports"}
 
-# Our own averages, with how far players are usually away from them. The first seven are from 607 real ranked games on patch
-# 26.24 (Gold to Emerald), the others are our own guess. They are only used until enough real games are read.
+# Our own averages, with how far players are usually away from them. The numbers above the empty comment are from 520 real players of
+# patch 26.24 (Platinum and Emerald), the ones below are our own guess. They are only used until enough real games are read.
 OWN = {
-    "Top": {"takedowns": (3.9, 1.9), "fights": (.35, .14), "deaths": (2.2, 1.06), "damage": (.22, .065), "farm": (7.1, 1.3),
-            "gold": (419, 77), "vision": (.78, .25), "xp": (500, 75), "monsters": (.24, .2), "towers": (.95, .8),
-            "tower_damage": (185, 190), "wards": (.6, .6), "cleared": (.9, .8), "early": (2.6, 1.8), "lead": (0, 1100),
-            "xp_lead": (0, 1100), "front": (.24, .07), "control": (.6, .4), "help": (15, 30), "deaths_game": (6.2, 3)},
-    "Jungle": {"takedowns": (5.3, 2.15), "fights": (.48, .14), "deaths": (2.05, 1.02), "damage": (.19, .06), "farm": (6.85, 1.2),
-               "gold": (455, 76), "vision": (.88, .31), "xp": (460, 65), "monsters": (.46, .24), "towers": (.9, .75),
-               "tower_damage": (45, 60), "wards": (.8, .8), "cleared": (1.3, 1), "early": (4.2, 2.2), "lead": (0, 950),
-               "xp_lead": (0, 950), "front": (.26, .07), "control": (.6, .4), "help": (15, 30), "deaths_game": (5.7, 2.9)},
-    "Mid": {"takedowns": (4.8, 2.15), "fights": (.43, .145), "deaths": (2.25, 1.07), "damage": (.24, .07), "farm": (6.95, 1.25),
-            "gold": (431, 75), "vision": (.72, .27), "xp": (500, 70), "monsters": (.3, .2), "towers": (.95, .75),
-            "tower_damage": (130, 140), "wards": (.6, .6), "cleared": (1, .8), "early": (3.4, 2), "lead": (0, 1000),
-            "xp_lead": (0, 900), "front": (.18, .06), "control": (.6, .4), "help": (15, 30), "deaths_game": (6.2, 3)},
-    "Bot": {"takedowns": (5.2, 2.35), "fights": (.47, .15), "deaths": (2.4, 1.03), "damage": (.235, .075), "farm": (7.3, 1.15),
-            "gold": (485, 88), "vision": (.65, .24), "xp": (420, 60), "monsters": (.3, .2), "towers": (1.1, .8),
-            "tower_damage": (160, 160), "wards": (.5, .6), "cleared": (1.2, .9), "early": (3.9, 2.2), "lead": (0, 1000),
-            "xp_lead": (0, 700), "front": (.16, .05), "control": (.4, .3), "help": (15, 30), "deaths_game": (6.6, 2.9)},
-    "Support": {"takedowns": (5.9, 2.35), "fights": (.53, .135), "deaths": (2.25, 1.08), "damage": (.115, .045),
-                "farm": (1.25, .6), "gold": (318, 48), "vision": (2.4, .64), "xp": (330, 45), "monsters": (.33, .21),
-                "towers": (.9, .7), "tower_damage": (36, 45), "wards": (2.2, 1.4), "cleared": (2.6, 1.5), "early": (4.2, 2.2),
-                "lead": (0, 550), "xp_lead": (0, 600), "front": (.16, .06), "control": (.7, .5), "help": (60, 80),
-                "deaths_game": (6.2, 3)},
+    "Top": {
+        "takedowns": (3.5, 2), "fights": (.33, .15), "deaths": (2.31, 1.07), "damage": (.231, .063), "farm": (7.2, 1.4),
+        "gold": (421, 82), "vision": (.77, .21), "xp": (604, 92), "monsters": (.11, .15), "towers": (.73, .78),
+        "tower_damage": (301, 178), "wards": (.09, .3), "cleared": (.37, .46), "early": (3, 2.5), "lead": (0, 2228),
+        "xp_lead": (0, 2190), "front": (.246, .058), "control": (.69, .36), "help": (2, 15), "deaths_game": (7, 3),
+        "dpm": (820, 285), "dpg": (2.09, .5),
+        #
+        "impact": (0, 28), "kill_work": (.21, .1), "farm10": (66, 13), "cs_lead": (0, 22), "cs_end": (0, 45), "solo": (0, 1.1),
+        "early_deaths": (2.1, 1.5), "late_gold": (0, 1300), "plates": (1.4, 1), "placed": (3.2, 1.2), "before": (.35, .25),
+        "soak": (9000, 6000), "fight_there": (.6, .2), "late_part": (.42, .17),
+    },
+    "Jungle": {
+        "takedowns": (5.3, 1.9), "fights": (.48, .14), "deaths": (2.02, .93), "damage": (.18, .059), "farm": (7, 1.4),
+        "gold": (460, 70), "vision": (.83, .29), "xp": (525, 94), "monsters": (.55, .32), "towers": (.33, .5),
+        "tower_damage": (46, 74), "wards": (.19, .44), "cleared": (1.11, .83), "early": (5, 2.5), "lead": (0, 935),
+        "xp_lead": (0, 1464), "front": (.234, .06), "control": (.69, .41), "help": (2, 15), "deaths_game": (6, 3),
+        "dpm": (662, 265), "dpg": (1.48, .41),
+        #
+        "impact": (12, 32), "kill_work": (.21, .09), "farm10": (55, 10), "cs_lead": (0, 18), "cs_end": (0, 40), "solo": (0, .5),
+        "early_deaths": (1.9, 1.4), "late_gold": (0, 1300), "plates": (.7, .7), "placed": (2.3, 1.2), "before": (.3, .25),
+        "soak": (11000, 7000), "fight_there": (.75, .18), "late_part": (.5, .16),
+    },
+    "Mid": {
+        "takedowns": (4.7, 2), "fights": (.41, .15), "deaths": (2.25, 1.08), "damage": (.213, .058), "farm": (7, 1.1),
+        "gold": (426, 68), "vision": (.7, .24), "xp": (530, 73), "monsters": (.14, .17), "towers": (.65, .65),
+        "tower_damage": (245, 152), "wards": (.12, .36), "cleared": (.45, .45), "early": (4, 2.3), "lead": (0, 1102),
+        "xp_lead": (0, 1085), "front": (.2, .037), "control": (.7, .52), "help": (3, 15), "deaths_game": (7, 3.5),
+        "dpm": (780, 244), "dpg": (1.91, .46),
+        #
+        "impact": (4, 30), "kill_work": (.25, .1), "farm10": (70, 12), "cs_lead": (0, 21), "cs_end": (0, 43), "solo": (0, .9),
+        "early_deaths": (2.1, 1.5), "late_gold": (0, 1300), "plates": (1.2, 1), "placed": (3.6, 1.4), "before": (.4, .25),
+        "soak": (5000, 3000), "fight_there": (.68, .19), "late_part": (.47, .16),
+    },
+    "Bot": {
+        "takedowns": (4.8, 2.7), "fights": (.46, .15), "deaths": (2.31, 1.06), "damage": (.204, .064), "farm": (7.3, 1),
+        "gold": (442, 82), "vision": (.67, .25), "xp": (454, 63), "monsters": (.17, .18), "towers": (.77, .83),
+        "tower_damage": (240, 173), "wards": (.09, .3), "cleared": (.84, .77), "early": (4, 3), "lead": (0, 1843),
+        "xp_lead": (0, 1082), "front": (.172, .038), "control": (.57, .54), "help": (2, 15), "deaths_game": (7, 3.5),
+        "dpm": (757, 290), "dpg": (1.64, .46),
+        #
+        "impact": (6, 32), "kill_work": (.25, .1), "farm10": (68, 13), "cs_lead": (0, 20), "cs_end": (0, 42), "solo": (0, .5),
+        "early_deaths": (2.5, 1.6), "late_gold": (0, 1400), "plates": (1.4, 1), "placed": (3.4, 1.3), "before": (.4, .25),
+        "soak": (4200, 2800), "fight_there": (.7, .19), "late_part": (.5, .16),
+    },
+    "Support": {
+        "takedowns": (5.8, 2.2), "fights": (.52, .1), "deaths": (2.55, 1.11), "damage": (.113, .039), "farm": (1.1, .4),
+        "gold": (332, 43), "vision": (2.51, .61), "xp": (384, 63), "monsters": (.25, .23), "towers": (.57, .72),
+        "tower_damage": (51, 49), "wards": (2.52, 1.51), "cleared": (2.26, 1.3), "early": (5, 2.5), "lead": (0, 828),
+        "xp_lead": (0, 858), "front": (.167, .036), "control": (1.01, .45), "help": (50, 51), "deaths_game": (7, 3.3),
+        "dpm": (410, 171), "dpg": (1.29, .41),
+        #
+        "impact": (-4, 24), "kill_work": (.09, .05), "farm10": (9, 7), "cs_lead": (0, 9), "cs_end": (0, 18), "solo": (0, .25),
+        "early_deaths": (2.5, 1.6), "late_gold": (0, 600), "plates": (.5, .5), "placed": (10, 3.5), "before": (.65, .25),
+        "soak": (4500, 3000), "fight_there": (.75, .18), "late_part": (.55, .15),
+    },
 }
+OWN_FOR_ALL = {"shutdown": (55, 80), "special": (.35, .45), "dead_time": (.085, .04), "given": (700, 350), "caught": (1, .7), "costly": (.7, .55),
+               "fight_result": (0, 1.3), "fight_first": (.17, .15), "camps": (4, 4), "level_lead": (0, .7), "first_blood": (.2, .4), "lanes": (0, 700),
+               "late_deaths": (2.6, 1.4), "steals": (.04, .2), "lost_steals": (.1, .3), "monster_damage": (7000, 4000), "crabs": (.8, .6),
+               "inhibitors": (.15, .2), "vision_lead": (0, .4), "stops": (9, 7), "setups": (1.5, 1.3), "saves": (.15, .3), "dodged": (18, 10)}
 # How a type differs from the average of its role.
 OWN_BY_TYPE = {
-    "tank": {"damage": .82, "gold": .93, "front": 1.35, "control": 2, "deaths": .93, "fights": 1.05},
-    "fighter": {"front": 1.1}, "assassin": {"damage": 1.05, "front": .85, "control": .7, "fights": 1.02},
-    "mage": {"damage": 1.1, "front": .75, "control": 1.1}, "marksman": {"damage": 1.1, "front": .8, "control": .6, "gold": 1.04},
-    "enchanter": {"damage": .68, "front": .75, "gold": .93, "deaths": .85, "fights": 1.07, "control": .9, "help": 7},
+    "tank": {"damage": .82, "gold": .93, "front": 1.35, "control": 2, "deaths": .93, "fights": 1.05, "dpm": .82, "dpg": .85, "soak": 1.6, "stops": 2, "setups": 1.8},
+    "fighter": {"front": 1.1, "soak": 1.2},
+    "assassin": {"damage": 1.05, "front": .85, "control": .7, "fights": 1.02, "dpm": 1.05, "soak": .7, "stops": .5, "setups": .5},
+    "mage": {"damage": 1.1, "front": .75, "control": 1.1, "dpm": 1.1, "dpg": 1.05, "soak": .65, "stops": 1.1},
+    "marksman": {"damage": 1.1, "front": .8, "control": .6, "gold": 1.04, "dpm": 1.1, "dpg": 1.05, "soak": .65, "stops": .5, "setups": .5},
+    "enchanter": {"damage": .68, "front": .75, "gold": .93, "deaths": .85, "fights": 1.07, "control": .9, "help": 7, "dpm": .65, "dpg": .7,
+                  "soak": .7, "stops": 1.2, "saves": 3},
 }
-IN_SUPPORT = {"damage": {"tank": .85, "fighter": 1.45, "assassin": 1.25, "mage": 1.5, "marksman": 1.35, "enchanter": .72}}
+IN_SUPPORT = {part: {"tank": .85, "fighter": 1.45, "assassin": 1.25, "mage": 1.5, "marksman": 1.35, "enchanter": .72} for part in ("damage", "dpm", "dpg")}
 OWN_ARAM = {"takedowns": (12.5, 4), "fights": (.62, .13), "deaths": (4.4, 1.7), "damage": (.2, .07), "gold": (620, 90)}
-OWN_SPREAD = .18  # How far the sum of all areas is usually away from the average.
+OWN_SPREAD = .14  # How far the sum of all areas is usually away from the average.
 
 GROUP_ENOUGH = 40  # So many real players of the same type are needed. With fewer, neighbouring ranks help out.
+SAME_ENOUGH = 15  # So many players of the same champion are needed for the numbers that depend on its abilities.
 SHORT = {"Master and higher": "Master+"}
 
 
@@ -129,14 +268,36 @@ def measures(p, minutes):
     def per(part, time):
         return p[part] / minutes * time if p.get(part) is not None else None
 
+    gold, plus = p["gold_min"] * minutes, p.get("plus")
     found = {
         "takedowns": (p["kills"] + p["assists"]) / minutes * 10, "fights": p["fights"], "deaths": p["deaths"] / minutes * 10,
         "damage": p["damage_share"], "farm": p["farm"] / minutes, "gold": p["gold_min"], "vision": p["vision"] / minutes,
         "xp": per("xp", 1), "monsters": monster_share(p), "towers": per("towers", 10), "tower_damage": per("tower_damage", 1),
-        "wards": per("wards", 10), "cleared": per("cleared", 10), "early": p.get("early"), "lead": p.get("lead"),
-        "xp_lead": p.get("xp_lead"), "front": p.get("front"), "control": per("control", 1), "help": per("help", 1),
-        "deaths_game": p["deaths"]}
+        "wards": per("wards", 10), "cleared": per("cleared", 10), "control": per("control", 1), "help": per("help", 1),
+        "deaths_game": p["deaths"], "impact": plus + p["minus"] if plus is not None else None, "dpm": per("damage", 1),
+        "dpg": p["damage"] / gold if p.get("damage") is not None and gold else None,
+        "soak": p["taken"] / max(1, p["deaths"]) if p.get("taken") is not None else None, "vision_lead": per("vision_lead", 1),
+        **{part: per(part, 10) for part in ("shutdown", "special", "given", "caught", "costly", "camps", "monster_damage", "crabs", "plates",
+                                            "inhibitors", "placed", "stops", "setups", "saves", "dodged", "hits")},
+        **{part: p.get(part) for part in ("early", "lead", "xp_lead", "front", "kill_work", "dead_time", "fight_there", "fight_result",
+                                          "fight_first", "farm10", "cs_lead", "cs_end", "level_lead", "solo", "early_deaths", "first_blood",
+                                          "lanes", "late_gold", "late_part", "late_deaths", "steals", "lost_steals", "before")}}
     return {part: value for part, value in found.items() if value is not None}
+
+
+def shown(part, value, minutes, average=False):
+    """A number the way it is written in the window: "6", "+12" or "34%". Averages of small numbers get one decimal more."""
+    _, form, per = NUMBERS[part]
+    if form == "yes":
+        return f"{value:.0%}" if average else "yes" if value else "no"
+    if per:
+        value = value * minutes / per
+    if average and form in ("{:.0f}", "{:+.0f}") and abs(value) < 20:
+        form = form.replace("0f", "1f")
+    text = form.format(value)
+    if not float(text.replace(",", "").rstrip("%")):
+        return "0%" if text.endswith("%") else "0"
+    return text.replace("-", "\u2212")
 
 
 def monster_share(p):
@@ -157,8 +318,8 @@ def curve(steps):
 
 
 def parts_of(area, role):
-    """The numbers of an area, and how much each one counts."""
-    return NO_FARM if area == "income" and role == "Support" else AREAS[area][1]
+    """The numbers of an area that fit this role, and how much each one counts."""
+    return {part: count for part, count in AREAS[area][1].items() if role in ONLY.get(part, (role,))}
 
 
 def area_value(area, points, role):
@@ -170,22 +331,47 @@ def area_value(area, points, role):
 # ---------- Who you are compared with ----------
 
 class Group:
-    """Real players with one role, and one type of champion when there are enough of them."""
+    """Real players with one role, and one type of champion when there are enough of them.
 
-    def __init__(self, role, kind, who, players):
+    same: {champion: [the numbers of one player, ...]} with players of the same champion in this role, for the numbers in KIT.
+    """
+
+    def __init__(self, role, kind, who, players, same=None):
         self.role, self.who, self.size = role, who, len(players)
         self.weights = weights_of(role, kind)
-        self.numbers = {part: sorted(p[part] for p in players if part in p) for part in {part for p in players for part in p}}
+        self.numbers = {part: sorted(p[part] for p in players if part in p) for part in {part for p in players for part in p} & set(NUMBERS)}
+        self.same = {champion: {part: sorted(p[part] for p in some if part in p) for part in KIT} for champion, some in (same or {}).items()}
+        everyone = [p for p in players if part_of_all(p)]
         self.means = {part: sum(values) / len(values) for part, values in self.numbers.items()}
-        areas = [self.areas_of(self.points(p)) for p in players]
+        deaths = [p["deaths_game"] for p in players if "deaths_game" in p]
+        if deaths:
+            self.means["deaths_game"] = sum(deaths) / len(deaths)
+        areas = [self.areas_of(self.points(p, p.get("champion"))) for p in everyone]
         self.areas = {area: sorted(a[area] for a in areas if a[area] is not None) for area in AREAS}
         self.totals = sorted(self.total({area: self.area(area, value) for area, value in a.items() if value is not None})
                              for a in areas)
 
-    def points(self, found):
+    def others(self, part, champion):
+        """The numbers of the players this one is compared with, sorted. Empty when there are none."""
+        same = self.same.get(champion, {}).get(part, ()) if part in KIT else ()
+        if len(same) >= SAME_ENOUGH:
+            return same
+        return () if part in NEEDS_SAME else self.numbers.get(part, ())
+
+    def points(self, found, champion=None):
         """Every number as the share of these players who did worse."""
-        return {part: 1 - better_than(value, self.numbers[part]) if part in LESS_IS_BETTER else better_than(value, self.numbers[part])
-                for part, value in found.items() if self.numbers.get(part)}
+        points = {}
+        for part, value in found.items():
+            others = self.others(part, champion)
+            if others:
+                share = better_than(value, others)
+                points[part] = 1 - share if part in LESS_IS_BETTER else share
+        return points
+
+    def usual_of(self, part, champion=None):
+        """What these players reach on average, or None."""
+        others = self.others(part, champion)
+        return sum(others) / len(others) if others else None
 
     def areas_of(self, points):
         return {area: area_value(area, points, self.role) for area in AREAS}
@@ -201,24 +387,31 @@ class Group:
         return better_than(total, self.totals)
 
 
+def part_of_all(p):
+    """True when the game of this player was read with all numbers. Older saved ones only know some."""
+    return "impact" in p
+
+
 class OwnGroup(Group):
     """Our own averages, used until enough real games are read, and in ARAM."""
 
     def __init__(self, role, kind, aram=False):
-        self.role, self.who, self.size, self.aram = role, None, 0, aram
+        self.role, self.who, self.size, self.aram, self.same = role, None, 0, aram, {}
         self.weights = {area: weight if not aram or area in IN_ARAM else 0 for area, weight in weights_of(role, kind).items()}
         by_type, support = OWN_BY_TYPE[kind], IN_SUPPORT if role == "Support" and not aram else {}
         self.usual = {}
-        for part, (mean, spread) in (OWN[role] if not aram else {**OWN[role], **OWN_ARAM}).items():
+        for part, (mean, spread) in {**OWN_FOR_ALL, **OWN[role], **(OWN_ARAM if aram else {})}.items():
             times = support[part][kind] if part in support else by_type.get(part, 1)
             self.usual[part] = (mean * times, spread * times)
         self.means = {part: mean for part, (mean, _) in self.usual.items()}
 
-    def points(self, found):
+    def points(self, found, champion=None):
         points = {part: curve((value - self.usual[part][0]) / self.usual[part][1]) for part, value in found.items()
-                  if not self.aram or part in ("takedowns", "fights", "deaths", "damage", "gold", "front", "control", "help")}
-        points["deaths"] = 1 - points["deaths"]
-        return points
+                  if part in self.usual and part in NUMBERS and (not self.aram or part in ARAM_NUMBERS)}
+        return {part: 1 - value if part in LESS_IS_BETTER else value for part, value in points.items()}
+
+    def usual_of(self, part, champion=None):
+        return self.usual[part][0] if part in self.usual and (not self.aram or part in ARAM_NUMBERS) else None
 
     def area(self, area, value):
         return value
@@ -254,8 +447,10 @@ def target_of(role, champion):
     return STANDARDS.get("targets", {}).get((role, type_of(champion))) or group_of(role, champion)
 
 
-def make_groups(ranks, enough=GROUP_ENOUGH):
+def make_groups(ranks, same=None, enough=GROUP_ENOUGH):
     """{(role, type): Group} from real players. ranks: [(rank, {(role, type): [numbers of one player, ...]}), ...].
+
+    same: {(role, champion): [numbers of one player, ...]} from all ranks.
 
     The first rank is the one that is wanted. The others help out, in this order, when it has too few players of a type.
     With too few of them everywhere, all players of the role are taken.
@@ -274,7 +469,8 @@ def make_groups(ranks, enough=GROUP_ENOUGH):
                 players, used = [p for other in by_type for p in ranks[0][1].get((role, other), ())], [ranks[0][0]]
                 who = ROLE_NAMES[role]
             if players:
-                groups[role, kind] = Group(role, kind, f"{rank_names(used)} {who}", players)
+                some = {champion: found for (where, champion), found in (same or {}).items() if where == role and type_of(champion) == kind}
+                groups[role, kind] = Group(role, kind, f"{rank_names(used)} {who}", players, some)
     return groups
 
 
@@ -289,11 +485,33 @@ def rank_names(ranks):
 def study(p, minutes, aram=False):
     """Everything about how one player played: the score, the areas, every number and who it was compared with."""
     group, found = group_of(p["role"], p["champion"], aram), measures(p, minutes)
-    points = group.points(found)
+    points = group.points(found, p["champion"])
     areas = {area: group.area(area, value) for area, value in group.areas_of(points).items()
              if value is not None and group.weights[area]}
     score = group.score(group.total(areas))
     return {"score": max(1, min(99, round(100 * score))), "areas": areas, "points": points, "numbers": found, "group": group}
+
+
+def details(game, columns):
+    """Every number behind the score of one game, by area: [(area, points, weight, [(number, you, usual, points or None), ...]), ...].
+
+    The areas that count most come first. The numbers are ready to be written.
+    """
+    if not game.get("people"):
+        return []
+    minutes = max(1, (game.get("seconds") or game["minutes"] * 60) / 60)
+    me = dict(zip(columns, game["people"][game["me"]]))
+    found = study(me, minutes, game["aram"])
+    rows = []
+    for area, value in sorted(found["areas"].items(), key=lambda a: -found["group"].weights[a[0]]):
+        numbers = []
+        for part in parts_of(area, me["role"]):
+            if part in found["numbers"] and part in found["points"]:
+                usual = found["group"].usual_of(part, me["champion"])
+                numbers.append((NUMBERS[part][0], shown(part, found["numbers"][part], minutes),
+                                shown(part, usual, minutes, True) if usual is not None else "", round(100 * found["points"][part])))
+        rows.append((area, round(100 * value), found["group"].weights[area], numbers))
+    return rows
 
 
 def rescore(game, columns):
@@ -301,12 +519,12 @@ def rescore(game, columns):
     if not game.get("people"):
         return  # Saved by an older version. It keeps its old score until it is read again.
     minutes = max(1, (game.get("seconds") or game["minutes"] * 60) / 60)
-    players, me = [dict(zip(columns, row)) for row in game["people"]], game["me"]
+    players, me = [dict(zip(columns, row)) for row in game["people"]], game["me"]  # Older games have fewer columns.
     found = [study(p, minutes, game["aram"]) for p in players]
     scores = [f["score"] for f in found]
     mates = [scores[n] for n, p in enumerate(players) if p["team"] == players[me]["team"] and n != me]
     group = found[me]["group"]
-    game["score"] = scores[me]
+    game["score"], game["scores"] = scores[me], scores
     game["place"] = 1 + sum(score > scores[me] for score in scores)
     game["team_score"] = round(sum(mates) / len(mates)) if mates else scores[me]
     game["team_place"] = 1 + sum(score > scores[me] for score in mates)
@@ -317,15 +535,31 @@ def rescore(game, columns):
             game["rival"]["score"] = scores[n]
 
 
+def areas_in(game):
+    """The saved areas of a game: [(area, points, weight), ...]. Areas of older versions are left out until the score is made again."""
+    return [tuple(a) for a in game.get("areas") or [] if a[0] in AREAS]
+
+
 CARRIED = 20  # So many points above or below your teammates. Then every label comes up in about a third of all games.
+BEST = 10  # For the best player of all ten this lead is enough.
 
 
 def who_carried(game):
     """Your score next to the average of your four teammates. Everyone is compared with players of their own role and type."""
     gap = game["score"] - game["team_score"]
+    ahead = gap >= CARRIED or gap >= BEST and game["place"] == 1
     if game["win"]:
-        return "You carried" if gap >= CARRIED else "Your team carried" if gap <= -CARRIED else "Team effort"
-    return "You played well, team lost" if gap >= CARRIED else "You struggled" if gap <= -CARRIED else "Team struggled together"
+        return "You carried" if ahead else "Your team carried" if gap <= -CARRIED else "Team effort"
+    return "You played well, team lost" if ahead else "You struggled" if gap <= -CARRIED else "Team struggled together"
+
+
+WAITING = None  # (rank, games that are read, games that are needed) while the AI score still uses our own averages.
+
+
+def wait_for(waiting):
+    """Tell how far the reading of real players is, or None."""
+    global WAITING
+    WAITING = waiting
 
 
 def score_note():
@@ -333,4 +567,5 @@ def score_note():
     if STANDARDS:
         return (f"AI score: how many of 100 real {rank_names([STANDARDS['rank']])} players with the same role and type of champion played worse. "
                 f"50 is average. From {STANDARDS['games']} real games.")
-    return "AI score: next to our own averages for now. Real players of your rank are used as soon as their games are read."
+    how_far = f" {WAITING[1]} of {WAITING[2]} {SHORT.get(WAITING[0], WAITING[0])} games are read." if WAITING else ""
+    return "AI score: next to our own averages for now. Real players of your rank are used as soon as their games are read." + how_far
