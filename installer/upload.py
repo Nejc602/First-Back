@@ -82,6 +82,9 @@ def changes():
     the installer. To change them, use the website of GitHub.
     """
     git("add", "-A", "--", ".", ":(exclude).github", ":(exclude)installer/*.png")
+    ignored = git("ls-files", "-z", "-c", "-i", "--exclude-standard").split("\0")
+    for name in filter(None, ignored):  # Uploaded before .gitignore had it. It leaves GitHub, but stays in this folder.
+        git("rm", "-q", "--cached", "--", name)
     private = [name for name in git("ls-files").splitlines() if PRIVATE.search(name)]
     if private:
         git("reset", "-q")
@@ -109,7 +112,7 @@ def main():
         print("\nThis is different from GitHub:")
         for letter, name in found:
             print(f"  {({'A': 'new', 'D': 'REMOVED'}).get(letter, 'changed'):<8} {name}")
-    if any(letter == "D" for letter, _ in found) and not yes("\nSome files are missing in this folder. Remove them on GitHub too?"):
+    if any(letter == "D" for letter, _ in found) and not yes("\nREMOVED: these are not in this folder any more, or .gitignore has them. Remove them from GitHub? Your folder stays the same."):
         raise Stop("Nothing was uploaded.")
     is_out = bool(git("ls-remote", "--tags", "origin", f"refs/tags/v{version}"))
     print(f"\nThe version number is {version}. " + ("That one is out already, so nobody gets an update." if is_out else
