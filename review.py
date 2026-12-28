@@ -6,8 +6,8 @@ sentence is about the number that stood out most in its area.
 """
 
 import ai_score
-from game_story import LEAD
-from match_history import LAST_FIGHT, clock, my_numbers, my_row
+from game_story import LANES_BEGIN, LEAD
+from match_history import LAST_FIGHT, clock, lane_deaths, my_numbers, my_row
 
 GOOD, BAD = 65, 35
 YOUR_JOB = 4  # Areas that count less than this for your role and type are not mentioned.
@@ -252,6 +252,8 @@ def review(game, champions):
     mine.update({part: me[part] for part in ("plus", "minus") if me.get(part) is not None})
     minutes = max(1, (game.get("seconds") or game["minutes"] * 60) / 60)
     points = group.points(mine, game["champion"])
+    if game.get("only_front"):
+        points.update({part: points[part] ** ai_score.FRONT_EASE for part in ai_score.FRONT_DEATHS if part in points})
     rival = champions.get(game["rival"]["champion"], {}).get("name", "your opponent") if game["rival"] else None
 
     def praise(size, text):
@@ -305,10 +307,15 @@ def review(game, champions):
         good = [(size, text) for size, text in good if not text.startswith("You died only")]
         praise(8, f"You died only {times(deaths)}." if deaths else "You did not die at all.")
     if game["role"]:
-        early = [d for d in game["deaths_at"] if d <= 10]
+        early = [d for d in lane_deaths(game) if d <= 10]
         if len(early) >= 2 and not any("before minute 14" in text and "died" in text for _, text in bad):
             problem(6 + len(early), "early deaths", f"You died {times(len(early))} in the first 10 minutes ({', '.join(clock(d) for d in early)}).",
                     "Play safer early: place a ward before you push, and give up a few minions instead of dying.")
+        if game["deaths_at"] and game["deaths_at"][0] < LANES_BEGIN:
+            problem(1, "invade", f"You died at {clock(game['deaths_at'][0])}, before the minions arrived. The app does not count that as a mistake in lane.",
+                    "At level 1 stand where you can see the river, and only fight when your whole team is there.")
+        if game.get("only_front") and deaths >= 4:
+            praise(4, "You were the only front line of your team, so your deaths count less in the AI score.")
         if game.get("stolen"):
             praise(9, f"You stole {count(game['stolen'], 'big monster')} from the enemy.")
         if (mine.get("solo") or 0) >= 1 and rival and not any("1v1" in text for _, text in good):

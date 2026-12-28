@@ -53,7 +53,7 @@ class MatchPage:
         app, game = self.app, self.app.game
         seen = game and (game["me"], game["my_team"], game["enemies"], game["gold"], game["time"], game["real_stats"],
                          game["advice"], app.chosen, app.use_sample)
-        self.board.show((repr(seen), self.choosing, self.changing, app.rival, len(app.champions), app.version, repr(app.settings["mains"]) if not game else None))
+        self.board.show((repr(seen), self.choosing, self.changing, app.rival, len(app.champions), app.version, repr(app.scout.found), repr(app.settings["mains"]) if not game else None))
 
     def escape(self):
         self.changing = False
@@ -86,11 +86,14 @@ class MatchPage:
             y = b.write(x, y, game["no_advice"], "body", "quiet", wide) + 28
         else:
             y = self.options(b, x, y, wide, game, advice) + 14
+            y = self.after(b, x, y, wide, advice)
             if self.changing or not advice["lane"] and game["map"] == 11 and len(game["enemies"]) > 1:
                 y = self.ask_rival(b, x, y, wide, game, advice["lane"]) + 20
             elif advice["lane"]:
                 y = self.lane(b, x, y, wide, game, advice["lane"]) + 20
             y = self.notes(b, x, y, wide, game, advice) + 28
+            if app.scout.found and not self.over_game and len(game["enemies"]) == 5:
+                y = self.enemies(b, x, y, wide, game) + 26
         return self.teams(b, x, y, wide, game) + MARGIN
 
     def head(self, b, x, game):
@@ -141,6 +144,24 @@ class MatchPage:
             self.other_option(b, left, top, other_wide, round(space + spare), number, option)
             top += round(space + spare) + 12
         return y + high
+
+    def after(self, b, x, y, wide, advice):
+        """What comes after the first item. In champ select you saw the same."""
+        items, some = self.app.info["items"], advice["after"]
+        if not some or not advice["options"] or self.app.chosen:
+            return y
+        b.card(x, y, wide, 52, 12, "panel")
+        place = b.put(x + 24, y + 31, f"After {advice['options'][0]['name']}", "strong", "quiet") + 16
+        for n, item in enumerate(some):
+            if n:
+                place = b.put(place, y + 31, "or", "small", "quiet") + 12
+            info = items[str(item)]
+            b.picture(place, y + 9, "item", item, 34, tip=f"{info['name']}, {info['gold']:,} gold")
+            place = b.put(place + 44, y + 31, info["name"], "strong") + 14
+        text = "The plan from champ select. It changes with how your lane goes." if advice["from_select"] else "It changes with how your lane goes."
+        if place + FONTS["small"].measure(text) < x + wide - 24:
+            b.put(x + wide - 24, y + 31, text, "small", "dim", "e")
+        return y + 66
 
     def first_option(self, b, x, y, wide, option, gold, items, advice):
         """The big card. The ring shows how much of the item is paid, and how much your gold would pay."""
@@ -355,6 +376,10 @@ class MatchPage:
                           f"{boots['reason'][0].upper()}{boots['reason'][1:]}."))
         notes.append((("champion", strong["key"]), "Strongest enemy", f"{strong['champion']}, strength {strong['power']}. "
                       f"The enemy damage is {advice['damage']}."))
+        killers = sorted((n, key) for key, n in (game.get("killed_by") or {}).items() if n >= 2)
+        if killers and killers[-1][1] in self.app.champions:
+            n, key = killers[-1]
+            notes.append((("champion", key), "Who kills you", f"{self.app.champions[key]['name']} killed you {n} times. The items count this enemy more now."))
         healing = advice["healing"]
         notes.append((("item", item_logic.ANTI_HEAL.get(me.get("style"), item_logic.ORB)), "Anti-heal", f"{healing[0].upper()}{healing[1:]}."))
         if advice["health"]:
@@ -382,6 +407,50 @@ class MatchPage:
             b.put(left + 50, y + 15, title, "strong", width=space - 66)
             tall = max(tall, b.write(left + 50, y + 21, text, "small", "quiet", space - 72) - y)
         return y + tall
+
+    # ----- Who the enemies are -----
+
+    def enemies(self, b, x, y, wide, game):
+        """The rank of every enemy, how the last games went, and what each one is good and bad at."""
+        found, order = self.app.scout.found, {role: n for n, role in enumerate(ROLES)}
+        end = b.put(x, y + 14, "Your enemies", "head", "loss")
+        b.put(end + 14, y + 13, "From their last games. The app does not save anything about them.", "small", "dim")
+        y += 28
+        gap, start, ends = 10, b.mark(), []
+        space, some = (wide - 4 * gap) / 5, sorted(game["enemies"], key=lambda p: order.get(p["role"], 9))
+        for n, p in enumerate(some):
+            left, info, room = x + (space + gap) * n + 14, found.get(p["key"].lower()), space - 28
+            b.champion(left, y + 14, p["key"], 34)
+            b.put(left + 44, y + 28, p["champion"], "strong", width=room - 46)
+            if not info or info.get("unknown") or info.get("hidden"):
+                b.put(left + 44, y + 46, p["role"] if p["role"] != "-" else "", "small", "quiet")
+                text = "Looking..." if not info else "Hides the name, so the app does not look." if info.get("hidden") else "Not found."
+                ends.append(b.write(left, y + 60, text, "small", "dim", room) + 12)
+                continue
+            rank = info["rank"] or "No rank yet"
+            if info["rank"]:
+                b.picture(left + room - 34, y + 34, "rank", rank.split()[0], 40)
+            b.put(left + 44, y + 46, rank, "small", "gold" if info["rank"] else "quiet", width=room - 46)
+            played = info["wins"] + info["losses"]
+            text = f"{info['wins'] / played:.0%} of {played} won" if info["losses"] and played else f"{info['won']} of the last {info['games']} won" if info["games"] else "No games seen"
+            top = b.write(left, y + 62, text, "small", "text", room - 40) + 2
+            if info["level"]:
+                top = b.write(left, top, f"Level {info['level']}", "small", "quiet", room - 40) + 4
+            if info["tag"]:
+                tag, why = info["tag"]
+                long = FONTS["label"].measure(tag) + 16
+                b.card(left, top + 2, long, 22, 6, "loss_back" if tag != "Losing streak" else "win_back")
+                b.put(left + 8, top + 17, tag, "label", "loss" if tag != "Losing streak" else "win")
+                b.area(left, top, left + long, top + 26, tip=why)
+                top += 30
+            for sign, color, lines in (("+", "loss", info["good"]), ("\u2212", "win", info["bad"])):
+                for line in lines:
+                    b.put(left, top + 13, sign, "strong", color)
+                    top = b.write(left + 14, top, line[0].upper() + line[1:], "small", "text", room - 14) + 3
+            ends.append(top + 12)
+        for n in range(len(some)):
+            b.card(x + (space + gap) * n, y, space, max(ends) - y, 12, "panel", under=start)
+        return max(ends)
 
     # ----- Both teams -----
 

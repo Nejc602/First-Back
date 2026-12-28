@@ -10,6 +10,7 @@ Vision, crowd control and healing have no moment of their own, so they are not i
 from math import exp
 
 EARLY = 14  # Kills until this minute belong to the early game.
+LANES_BEGIN = 1.1  # Minutes. Minions appear at 0:30 and meet around 1:00. Who dies before that died in a fight at level 1, not in lane.
 LEAD = 15  # The lead over the opponent is measured at this minute, and the late game begins.
 MONSTERS = {"DRAGON": "dragons", "RIFTHERALD": "heralds", "HORDE": "grubs", "BARON_NASHOR": "barons"}
 TOWERS = {"OUTER_TURRET": "outer", "INNER_TURRET": "inner", "BASE_TURRET": "base", "NEXUS_TURRET": "nexus"}
@@ -343,11 +344,12 @@ class Story:
 
         found = {
             "plus": round(sum(p for p in points if p > 0), 1), "minus": round(sum(p for p in points if p < 0), 1),
-            "kill_work": round(sum(k["damage"].get(n, 0) for k in ours) / len(ours), 4) if ours else 0,
+            # The League client does not tell who did the damage. Then this number is not known, which is not the same as 0.
+            "kill_work": None if not any(k["damage"] for k in kills) else round(sum(k["damage"].get(n, 0) for k in ours) / len(ours), 4) if ours else 0,
             "shutdown": sum(k["shutdown"] for k in mine if k["killer"] == n), "given": sum(k["gold"] for k in deaths if k["there"]),
             "caught": sum(not k.get("fight") for k in deaths), "costly": sum(bool(k["cost"]) for k in deaths),
             "solo": (sum(alone(k, n, rival) for k in kills) - sum(alone(k, rival, n) for k in kills)) if rival else None,
-            "early": sum(k["at"] < EARLY * 60 for k in mine), "early_deaths": sum(k["at"] < EARLY * 60 for k in deaths),
+            "early": sum(k["at"] < EARLY * 60 for k in mine), "early_deaths": sum(LANES_BEGIN * 60 <= k["at"] < EARLY * 60 for k in deaths),
             "farm10": self.at(10, n, *farm) if end >= 10 else None,
             **dict.fromkeys(("lead", "xp_lead", "cs_lead", "cs_end", "level_lead", "lanes", "late_gold", "late_part", "late_deaths",
                              "fight_there", "fight_result", "fight_first", "before")),
@@ -380,7 +382,7 @@ class Story:
             firsts = [next((k["victim"] for k in f["kills"] if k["team"] != team), None) for f in there]
             found["fight_first"] = round(firsts.count(n) / len(there), 4)
         big = [m["at"] for m in self.moments if m["kind"] == "monster" and m["what"] != "grubs"]
-        if big:
+        if big and any(e.get("type") == "WARD_PLACED" for e in self.events):  # The League client does not tell the wards.
             placed = [e.get("timestamp", 0) / 1000 for e in self.events if e.get("type") == "WARD_PLACED" and e.get("creatorId") == n
                       and e.get("wardType") in WARDS]
             found["before"] = round(sum(any(at - BEFORE <= w <= at for w in placed) for at in big) / len(big), 4)
@@ -429,7 +431,7 @@ class Story:
                               rival=m["killer"] == rival and len(m["there"]) == 1, fight=bool(m.get("fight")))
             elif m["kind"] == "kill":
                 moment.update(kind="kill" if m["killer"] == n else "assist", who=name(m["victim"]), n=len(m["there"]),
-                              share=round(100 * m["damage"].get(n, 0)), gold=m["shutdown"] if m["killer"] == n else 0,
+                              share=round(100 * m["damage"].get(n, 0)) if m["damage"] else None, gold=m["shutdown"] if m["killer"] == n else 0,
                               rival=m["victim"] == rival and m["there"] == [n])
             elif m["kind"] == "monster":
                 moment.update(kind="monster", what=m["what"], which=m["which"], soul=m["soul"], n=len(m["there"]), last=m["killer"] == n)

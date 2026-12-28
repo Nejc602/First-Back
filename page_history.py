@@ -206,10 +206,11 @@ class HistoryPage:
         if tip:
             b.area(left, y + 46, end, y + 70, tip=tip)
         left += 112 + spare
-        some = (g.get("items") or [])[:6]
+        some = (g.get("items") or [{"id": i} for i in g.get("final") or ()])[:6]
         for n, item in enumerate(some):
             b.picture(left + 30 * (n % 3), y + (16 if len(some) > 3 else 31) + 30 * (n // 3), "item", item["id"], 26,
-                      tip=f"{item['name']}, finished at {clock(item['minute'])}")
+                      tip=f"{item['name']}, finished at {clock(item['minute'])}" if "minute" in item else
+                      self.app.info["items"].get(str(item["id"]), {}).get("name"))
         left += 92 + spare
         right = x + wide
         if carried:
@@ -419,7 +420,7 @@ class HistoryPage:
 
         if kind in ("kill", "assist"):
             title = f"You killed {name(m['who'])}{' 1v1' if m['rival'] or m['n'] == 1 else ''}" if kind == "kill" else f"You helped to kill {name(m['who'])}"
-            words = [when, f"{m['share']}% of the damage was yours" if m["n"] > 1 else "nobody helped you"]
+            words = [when, *([f"{m['share']}% of the damage was yours"] if m["n"] > 1 and m.get("share") else ["nobody helped you"] if m["n"] == 1 else [])]
             if m["n"] > 1:
                 words.append(f"{m['n']} of you took part")
             if m.get("gold"):

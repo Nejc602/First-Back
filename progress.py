@@ -10,6 +10,8 @@ import json
 from pathlib import Path
 
 import ai_score
+import match_coach
+import review
 from game_story import EARLY, LEAD
 from match_coach import plain
 from match_history import load_ranks, my_numbers, signed, write_file
@@ -118,6 +120,44 @@ def study(games):
             {part: 100 * mean(p.get(part) for p in points) for part in {q for p in points for q in p}})
 
 
+# What you can work on, and the goal that belongs to it. Gold, XP and leads only show what comes out in the end.
+WORK_ON = {"farm": "farm", "deaths": "deaths", "early": "early", "fights": "fights", "fight_there": "fights", "damage": "damage", "monsters": "objectives",
+           "vision": "vision", "cs_lead": "lane", "solo": "lane"}
+RESULTS = {"lead": "lane", "xp_lead": "lane", "level_lead": "lane", "gold": "farm", "xp": "farm"}
+WORK_WEAK = 45  # A number that did not get worse is only worth working on below this many points.
+
+
+def next_step(found):
+    """What to work on next: {"row", "topic", "aim", "tip", "worse"}, or None when nothing is weak.
+
+    Not simply the number that fell the most: it has to be something you can change yourself, it counts more when it matters for your
+    role, and a number that is still strong can wait. A number that only moved because you played another role never counts.
+    """
+    games = found["games"]
+    roles = [g["role"] for g in games]
+    role = max(sorted(set(roles)), key=roles.count)
+    own = [g for g in games if g["role"] == role]
+    kind = match_coach.main_type(own)
+    weights, area_of = ai_score.weights_of(role, kind), {part: area for area, (_, parts) in ai_score.AREAS.items() for part in parts}
+    before = [g["role"] for g in found["before"] or ()]
+    moved = not before or max(sorted(set(before)), key=before.count) == role  # The same role as before, so the change means something.
+
+    def size(r):
+        drop = max(0, -(r["change"] or 0)) if moved and not r["for_role"] else 0
+        return (drop + 1.2 * max(0, 50 - r["to"])) * (4 + weights[area_of[r["part"]]])
+
+    for some, fitting in ((WORK_ON, True), (RESULTS, False)):
+        rows = [r for r in found["rows"] if r.get("part") in some and r["to"] is not None and r["to"] < 60
+                and (r["to"] < WORK_WEAK or moved and r["state"] == -1 and not r["for_role"])
+                and not (r["part"] == "early" and role not in ("Jungle", "Support")) and not (r["part"] == "solo" and role in ("Jungle", "Support"))]
+        if rows:
+            best = max(rows, key=size)
+            topic = some[best["part"]]
+            return {"row": best, "topic": topic, "aim": match_coach.default_aim(topic, own), "worse": best["state"] == -1 and not best["for_role"],
+                    "tip": review.tip(area_of[best["part"]], role, kind)}
+    return None
+
+
 def report(number, now, before):
     """Everything about one report. before is None for the very first one."""
     mine, points = study(now)
@@ -128,7 +168,7 @@ def report(number, now, before):
         shown = SHOWN_AS.get(part, part)
         if part in ("farm", "cs_lead") and all(g["role"] == "Support" for g in now) or mine.get(shown) is None:
             continue
-        rows.append(row(name, form, old.get(shown), mine[shown], old_points.get(part), points.get(part), part in ai_score.LESS_IS_BETTER))
+        rows.append({**row(name, form, old.get(shown), mine[shown], old_points.get(part), points.get(part), part in ai_score.LESS_IS_BETTER), "part": part})
     judged = [r for r in rows[1:] if r["state"] is not None]
     return {
         "number": number, "games": now, "before": before, "rows": rows, "wins": sum(g["win"] for g in now),

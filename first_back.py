@@ -5,6 +5,8 @@ In match: what you could build next, how your lane goes, and how strong all ten 
 Overlay: the same page on top of the game, with a key of your choice.
 Builds: the usual builds of every champion, and what real ranked games show once you let the app read some.
 My champions: the champions you play in each role.
+Post game: opens after every match, with what was important.
+Profile: your rank, champions, roles and records.
 Match history: scores your finished games, with length and LP, and shows what was good, what was bad and what to improve.
 Progress: a report after every 5 games, what got better and what got worse.
 How to improve: a plan from your games with one goal at a time. The app checks the goal after every game.
@@ -43,6 +45,7 @@ import overlay
 import pictures
 import progress
 import real_games
+import scout
 import updates
 from death_map import DeathMapPage
 from look import COLORS
@@ -52,6 +55,8 @@ from page_history import HistoryPage
 from page_improve import ImprovePage
 from page_match import MatchPage
 from page_overlay import OverlayPage
+from page_post import PostPage
+from page_profile import ProfilePage
 from page_progress import ProgressPage
 from page_select import SelectPage
 from parts import BUTTONS, Board
@@ -157,6 +162,7 @@ def load_settings():
                 "compare": None,  # The rank you want to be compared with. None: your own.
                 "celebrated": {},  # Your rank in both queues when the app looked the last time. A higher one gets fireworks.
                 "version": None,  # The version of the app that ran the last time.
+                "scout": True,  # Look up the ranks of the enemies when a match begins.
                 "overlay": overlay.usual()}
     try:
         saved = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
@@ -164,6 +170,7 @@ def load_settings():
             settings["mains"][role] = [str(c) for c in saved.get("mains", {}).get(role, [])]
         settings["league_folder"] = saved.get("league_folder")
         settings["read_games"], settings["version"] = bool(saved.get("read_games")), saved.get("version")
+        settings["scout"] = saved.get("scout") is not False
         settings["overlay"] = overlay.read(saved.get("overlay"))
         settings["celebrated"] = {mode: str(name) for mode, name in (saved.get("celebrated") or {}).items()}
         for key, allowed in (("server", real_games.SERVERS), ("learn", real_games.RANKS), ("compare", real_games.ALL_RANKS)):
@@ -213,6 +220,21 @@ def count_dragons(data):
     return dragons
 
 
+def killed_by(data, names):
+    """{champion: how often this enemy killed you in the running match}."""
+    champions, found = {}, {}
+    for p in data["allPlayers"]:
+        for name in (p.get("riotId"), p.get("riotIdGameName"), p.get("summonerName")):
+            if name:
+                champions[name] = champions[name.split("#")[0]] = champion_key(p).lower()
+    mine = names | {name.split("#")[0] for name in names}
+    for event in (data.get("events") or {}).get("Events") or []:
+        if event.get("EventName") == "ChampionKill" and event.get("VictimName") in mine and event.get("KillerName") in champions:
+            key = champions[event["KillerName"]]
+            found[key] = found.get(key, 0) + 1
+    return found
+
+
 def parse_game(data, items):
     """Turn Riot's data into the simple form the window uses."""
     active = data.get("activePlayer") or {}
@@ -256,6 +278,7 @@ def parse_game(data, items):
         "me": me,
         "my_team": [p for p in players if me and p["team"] == me["team"]],
         "enemies": [p for p in players if not me or p["team"] != me["team"]],
+        "killed_by": killed_by(data, my_names),
         "real_stats": active.get("championStats") or {},
         "gold": int(active.get("currentGold") or 0),
         "map": (data.get("gameData") or {}).get("mapNumber", 11),
@@ -268,7 +291,7 @@ def parse_game(data, items):
 class App:
     """The window: the menu on the left and one page on the right. What a page shows is in its own file."""
 
-    GROUPS = (("select", "match", "builds", "champions"), ("history", "progress", "improve", "map"), ("overlay",))
+    GROUPS = (("select", "match", "builds", "champions"), ("post", "history", "progress", "improve", "map", "profile"), ("overlay",))
 
     def __init__(self, root):
         self.root = root
@@ -303,6 +326,8 @@ class App:
         self.plan_data, self.goal_message = None, (None, "")
         self.progress, self.report_cache = progress.load(), {}
         self.reader, self.real_cache = None, {}
+        self.plan, self.same_cache, self.my_name = None, {}, None
+        self.scout = scout.Scout(lambda: champ_select.client_login(self.league_folder), write_error)
         self.updates, self.update_seen = updates.Updates(write_error), (None, "")
         self.updated = self.settings["version"] not in (None, updates.VERSION)  # Then the menu says what is new.
         if self.settings["version"] != updates.VERSION:
@@ -319,13 +344,14 @@ class App:
         self.stage.pack(side="left", fill="both", expand=True)
         self.pages = {"select": SelectPage(self), "match": MatchPage(self), "builds": BuildsPage(self),
                       "champions": ChampionsPage(self), "history": HistoryPage(self), "progress": ProgressPage(self), "improve": ImprovePage(self),
+                      "post": PostPage(self), "profile": ProfilePage(self),
                       "map": DeathMapPage(self), "overlay": OverlayPage(self)}
         self.overlay = overlay.Overlay(self)
         self.page = "history" if self.games else "select"
         self.pages[self.page].board.open()
         self.refresh()
 
-        for number, name in enumerate(n for group in self.GROUPS for n in group):
+        for number, name in enumerate([n for group in self.GROUPS for n in group][:9]):
             root.bind(f"<Control-Key-{number + 1}>", lambda e, n=name: self.go(n))
         root.bind("<Escape>", lambda e: self.pages[self.page].escape())
         root.bind_all("<MouseWheel>", lambda e: self.scroll(-e.delta * .7, e.widget))
@@ -379,18 +405,18 @@ class App:
         if self.problem:
             b.put(22, 82, "Something went wrong", "small", "loss")
             b.area(20, 68, MENU - 10, 86, tip=self.problem)
-        y = 96
+        y, step = 96, 41 if b.height >= 860 else 34  # The menu is closer together in a small window.
         for group in self.GROUPS:
             for name in group:
                 page, on = self.pages[name], name == self.page
-                b.button_card(12, y, MENU - 24, 38, page.title, lambda n=name: self.go(n), 8, "panel" if on else "side", lit="panel")
+                b.button_card(12, y, MENU - 24, step - 3, page.title, lambda n=name: self.go(n), 8, "panel" if on else "side", lit="panel")
                 if on:
-                    b.card(12, y + 10, 3, 18, 1.5, "gold")
-                b.icon(27, y + 8, page.icon, "gold" if on else "quiet")
-                b.put(61, y + 24, page.title, "strong", "text" if on else "quiet")
+                    b.card(12, y + (step - 21) / 2, 3, 18, 1.5, "gold")
+                b.icon(27, y + (step - 25) / 2, page.icon, "gold" if on else "quiet")
+                b.put(61, y + (step + 7) / 2, page.title, "strong", "text" if on else "quiet")
                 if name == "progress" and self.new_report():
-                    b.card(MENU - 32, y + 15, 8, 8, 4, "gold")
-                y += 41
+                    b.card(MENU - 32, y + (step - 11) / 2, 8, 8, 4, "gold")
+                y += step
             y += 10
         self.paint_bottom(b, y)
 
@@ -491,7 +517,7 @@ class App:
             self.open_review()
             self.refresh()
         self.celebrate()
-        if self.page in ("builds", "improve", "champions", "overlay"):
+        if self.page in ("builds", "improve", "champions", "overlay", "post"):
             self.pages[self.page].refresh()  # New games are read all the time, and the match comes and goes.
         if (self.updates.state, self.updates.step) != self.update_seen:
             self.update_seen = self.updates.state, self.updates.step
@@ -514,6 +540,11 @@ class App:
         if phase != self.phase:
             if self.phase == "match":
                 self.rival, self.rival_sure, self.select_seen = None, False, 0  # The next match has another opponent.
+                self.plan = None
+                self.scout.forget()
+                if phase == "waiting":
+                    self.pages["post"].show(None)
+                    self.go("post")
             self.phase = phase
             if self.show and phase in ("select", "match"):
                 self.show.close()  # Now you need the page below.
@@ -530,7 +561,7 @@ class App:
         same = number == self.select_number if number and self.select_number else now - self.select_seen < 6
         self.select_number, self.select_seen = number, now
         if not same:
-            self.rival, self.rival_sure = None, False
+            self.rival, self.rival_sure, self.plan = None, False, None
             self.pages["select"].new_match()
             self.go("select")
 
@@ -542,11 +573,34 @@ class App:
 
     def toggle_sample(self):
         self.use_sample = not self.use_sample
-        self.building = self.chosen = self.lane_level = self.game = self.select = self.rival = None
+        self.building = self.chosen = self.lane_level = self.game = self.select = self.rival = self.plan = None
         self.rival_sure = False
+        self.scout.forget()
+        if self.use_sample:
+            self.scout.found = dict(scout.SAMPLE)
         self.use_games()
         self.refresh()
         self.wake.set()
+
+    def keep_plan(self, key, role, found):
+        """What champ select shows as your build. The match begins with it."""
+        self.plan = item_logic.plan_of(key, role, found, True)
+
+    def same_champion(self, champion, role):
+        """What real players of exactly this champion reach, or None. Read again after 10 minutes at most."""
+        saved = self.same_cache.get((champion, role))
+        if not saved or time.time() - saved[0] > 600:
+            try:
+                found = real_games.champion_average(champion, role)
+            except real_games.sqlite3.Error as error:
+                write_error(type(error), error, error.__traceback__)
+                found = None
+            saved = self.same_cache[champion, role] = (time.time(), found)
+        return saved[1]
+
+    def waiting_for_game(self):
+        """True for a few minutes after a match, until its result is there."""
+        return self.ids_before is not None and not self.use_sample and self.phase == "waiting" and time.time() - self.match_end < 180
 
     def choose_item(self, item_id):
         """Build this item first. None goes back to the app's suggestion."""
@@ -641,8 +695,8 @@ class App:
         if new and self.phase != "match" and time.time() - self.match_end < 900:
             self.ids_before = None
             if self.phase == "waiting":  # Not when you are in champ select already.
-                self.pages["history"].open_game(new[0]["id"])
-                self.go("history")
+                self.pages["post"].show(new[0]["id"])
+                self.go("post")
 
     # ----- A new division or a new rank -----
 
@@ -731,6 +785,8 @@ class App:
             except (OSError, ValueError) as error:  # The client is starting or closing. It is tried again in a minute.
                 problem = f"{type(error).__name__}: {error}"
             self.my_rank = real_games.rank_of(match_history.my_tier())
+            who = self.who_am_i()
+            self.my_name = who[0] if who else self.my_name  # Only for the page Profile. It is not saved.
         changed = self.add_steals(games) or changed
         if self.compare_with_players(games) or changed:
             for game in games:
@@ -939,6 +995,7 @@ class App:
                                             self.complete_games, self.own_game_found, lambda: self.settings["compare"])
             self.reader.start()
         by_number = {c["number"]: key for key, c in champions.items()}
+        match_number = 0
         while not self.stop.is_set():
             self.wake.clear()
             result = {"info": info, "sample": self.use_sample, "game": None, "select": None, "client": "closed", "error": None,
@@ -952,8 +1009,11 @@ class App:
                     self.history_wake.set()
                     if self.reader:
                         self.reader.look_again()
+                match_number += self.in_match and not was_in_match
                 if data:
                     result["game"] = self.study_game(data, info)
+                    if self.in_match and self.settings["scout"]:
+                        self.look_up(data, match_number, by_number)
                     self.steals = [round(e.get("EventTime") or 0) for e in (data.get("events") or {}).get("Events") or []
                                    if str(e.get("Stolen")).lower() == "true"]
                 if result["sample"]:
@@ -969,8 +1029,32 @@ class App:
             self.results.put(result)
             self.wake.wait(REFRESH_SECONDS if not result["select"] else 1)
 
+    def look_up(self, data, number, by_number):
+        """Ask the League client about the enemies, once per match and in the background."""
+        active = data.get("activePlayer") or {}
+        me = next((p for p in data["allPlayers"] if p.get("riotId") and p.get("riotId") == active.get("riotId")), None)
+        if me:
+            self.scout.begin(number, [(p, champion_key(p).lower(), ROLES.get(p.get("position"))) for p in data["allPlayers"]
+                                      if p.get("team") != me.get("team")], by_number)
+
+    def plan_for(self, game, info):
+        """The build you start with: the one from champ select, otherwise one for these enemies."""
+        me = game["me"]
+        key, role = me["key"].lower(), me["role"] if me["role"] in champ_select.ROLES else builds.MAIN_ROLE.get(me["key"].lower())
+        if self.plan and self.plan["key"] == key:
+            return self.plan
+        rival = next((p["key"].lower() for p in game["enemies"] if p["role"] == me["role"] and p["role"] != "-"), None)
+        others = [(p["key"].lower(), p["role"]) for p in game["enemies"] if p["key"].lower() != rival and p["key"].lower() in info["champions"]]
+        if key not in info["champions"] or rival and rival not in info["champions"] or not role:
+            return None
+        found = item_logic.plan_against(key, role, rival, others, info["items"], info["champions"], game.get("games") or [])
+        self.plan = item_logic.plan_of(key, role, found, False) if found else None
+        return self.plan
+
     def study_game(self, data, info):
         game = parse_game(data, info["items"])
+        if game["time"] + 30 < self.last_time:
+            self.plan = self.plan if self.plan and self.plan["select"] else None
         if game["time"] < self.last_time:
             self.building = self.chosen = self.lane_level = None  # A new match started.
         self.last_time, game["building"], chosen = game["time"], self.building, self.chosen
@@ -981,6 +1065,8 @@ class App:
                 game["games"] = self.real_games_of(game["me"]["key"], None)[0]
             except real_games.sqlite3.Error as error:  # The suggestions also work without them.
                 write_error(type(error), error, error.__traceback__)
+        if game["map"] == 11 and game["me"] and info["items"]:
+            game["plan"] = self.plan_for(game, info)
         game["advice"], game["no_advice"] = None, "Suggestions need item data and your champion."
         if game["map"] in MAPS:
             game["advice"] = item_logic.advise(game, info["items"], info["champions"])

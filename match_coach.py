@@ -6,15 +6,16 @@ then they are the averages of the players that came with the app.
 """
 
 import ai_score
+import champion_tips
 import review
 from game_story import EARLY
-from match_history import clock, day, my_numbers
+from match_history import clock, day, lane_deaths, my_numbers
 
 LANES = ("Top", "Mid", "Bot")
 FARMERS = (*LANES, "Jungle")
 DAMAGE_COUNTS = 7  # From this weight in the AI score on, damage is one of your jobs.
 
-# What to do on the champions you play. {champion: {topic: tip}}
+# More about some champions. Everybody else gets the tips of champion_tips.py. {champion: {topic: tip}}
 CHAMPION_TIPS = {
     "leblanc": {
         "deaths": "On LeBlanc, W (Distortion) lets you jump in and then return. Go in with W, use your combo, and press W "
@@ -127,7 +128,15 @@ def mean(values):
 
 
 def between(game, start, end):
-    return sum(start < d <= end for d in game["deaths_at"])
+    """Deaths between these minutes. Who died before the minions came did not die in lane."""
+    return sum(start < d <= end for d in lane_deaths(game))
+
+
+def champion_tip(champion, topic, champions):
+    """What to do about this problem on this champion, or None."""
+    if topic in CHAMPION_TIPS.get(champion, {}):
+        return CHAMPION_TIPS[champion][topic]
+    return champion_tips.tip(champion, topic, champions.get(champion, {}).get("name", champion))
 
 
 def versus(game, champions):
@@ -177,7 +186,11 @@ def check_goal(goal, game):
     if topic == "early deaths":
         if not game["deaths_at"]:
             return (True, "You did not die at all.") if not game["deaths"] else None
-        return game["deaths_at"][0] >= limit, f"Your first death came at {clock(game['deaths_at'][0])}."
+        found, before = lane_deaths(game), len(game["deaths_at"]) - len(lane_deaths(game))
+        text = f"Your first death came at {clock(found[0])}." if found else "You did not die after that."
+        if before:
+            text = f"{text[:-1]}. The one at {clock(game['deaths_at'][0])} was before the minions, so it does not count."
+        return not found or found[0] >= limit, text
     if topic == "farm":
         value = round(game["farm_min"], 1)
         return None if game["role"] == "Support" else (value >= limit, f"You had {value:.1f} CS per minute.")
@@ -201,6 +214,19 @@ def check_goal(goal, game):
             if game.get("objectives") else None  # Older games do not know it.
     n = game["control_wards"]
     return n >= limit, f"You used {n} control ward{'' if n == 1 else 's'}."
+
+
+def default_aim(topic, games):
+    """A goal for this topic that is a step better than your average in these games."""
+    def average(part):
+        return mean(g[part] for g in games)
+    aims = {
+        "deaths": lambda: max(2, round(average("deaths")) - 2), "early deaths": lambda: 6, "lane": lambda: 300,
+        "farm": lambda: round(min(8, average("farm_min") + .5), 1), "fights": lambda: min(70, round(average("fights") * 100) + 8),
+        "damage": lambda: round(average("damage_share") * 100) + 3, "vision": lambda: max(2, round(average("control_wards")) + 1),
+        "objectives": lambda: max(1, round(mean(o[0] for o in map(review.objectives_taken, games) if o)) + 1),
+        "early": lambda: max(2, round(mean(sum((g.get("early_where") or {}).values()) for g in games) + 1))}
+    return {"topic": topic, "limit": aims[topic]()}
 
 
 def goal_games(goal, games):
@@ -332,7 +358,7 @@ def build_plan(games, champions):
         played = [g["champion"] for g in games]
         mains = sorted(set(played), key=lambda c: -played.count(c))
         key, aim = {"early deaths": "deaths"}.get(name, name), {"topic": name, "limit": limit}
-        tips = [CHAMPION_TIPS[c][key] for c in mains if key in CHAMPION_TIPS.get(c, {})][:2]
+        tips = [t for c in mains[:3] if (t := champion_tip(c, key, champions))][:2]
         topics.append({"name": name, "title": NAMES[name], "size": size, "numbers": [x for x in numbers if x],
                        "examples": examples, "steps": (steps or STEPS[name]), "tips": tips, "aim": aim,
                        "goal": f"Goal: {goal_text(aim)}."})
@@ -370,7 +396,7 @@ def build_plan(games, champions):
 
     # ----- First 10 minutes -----
     early = [g for g in games if between(g, 0, 10) >= 2]
-    first = [g for g in games if g["deaths_at"] and g["deaths_at"][0] <= 4.5]
+    first = [g for g in games if lane_deaths(g) and lane_deaths(g)[0] <= 4.5]
     if len(early) >= max(2, n * .25) or len(first) >= max(3, n * .3):
         how = killers(games, champions, lambda d: d["minute"] <= 10)
         show = sorted(early or first, key=lambda g: -between(g, 0, 10))[:2]
@@ -378,9 +404,9 @@ def build_plan(games, champions):
             f"You died two or more times before minute 10 in {len(early)} of {n} games.",
             f"In {len(first)} of {n} games your first death came before 4:30." if first else None,
             how and f"The enemy jungler was part of {how['jungler']} of {how['all']} early deaths we can check."],
-            [f"{versus(g, champions)}: you died at {times([d for d in g['deaths_at'] if d <= 10])}." for g in show],
+            [f"{versus(g, champions)}: you died at {times([d for d in lane_deaths(g) if d <= 10])}." for g in show],
             6,
-            ([f"Place your first ward before {clock(min(g['deaths_at'][0] for g in first))}, in the river bush. "
+            ([f"Place your first ward before {clock(min(lane_deaths(g)[0] for g in first))}, in the river bush. "
               "That is how early you already died in one of these games."] if first else STEPS["early deaths"][:1]) + STEPS["early deaths"][1:])
 
     # ----- Farm -----
@@ -417,7 +443,7 @@ def build_plan(games, champions):
             f"You were 500 or more gold behind at 15 minutes in {len(behind)} of {len(lanes)} games, and lost {lost} of those.",
             f"When you were 500 or more ahead, you won {sum(g['win'] for g in ahead)} of {len(ahead)}." if ahead else None],
             [f"{versus(g, champions)}: {-g['lead']['15']['gold']} gold behind at 15 minutes"
-             + (f", after dying at {times([d for d in g['deaths_at'] if d <= 15])}." if between(g, 0, 15) else
+             + (f", after dying at {times([d for d in lane_deaths(g) if d <= 15])}." if between(g, 0, 15) else
                 f", with {abs(g['lead']['15']['farm'])} CS {'less' if g['lead']['15']['farm'] < 0 else 'more'} than your opponent.")
              for g in worst],
             300)

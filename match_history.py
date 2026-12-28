@@ -17,14 +17,14 @@ from pathlib import Path
 import ai_score
 import kept_games
 from champ_select import CLIENT_ROLES, ROLE_OF, ROLES
-from game_story import EARLY, MONSTERS, Story, plates_worth, takers
+from game_story import EARLY, LANES_BEGIN, MONSTERS, Story, plates_worth, takers
 from item_logic import KNOWN
 
 SAVE_FILE = Path(__file__).resolve().parent / "match_history.json"
 PROBLEM_FILE = Path(__file__).resolve().parent / "match_history_problem.json"
 RANK_FILE = Path(__file__).resolve().parent / "rank_history.json"
 SAVE_FORMAT = 1
-DETAIL = 8  # Games saved with less detail are read again while the client still has them.
+DETAIL = 9  # Games saved with less detail are read again while the client still has them.
 KEEP_GAMES = 200
 LIST_PATH = "/lol-match-history/v1/products/lol/current-summoner/matches?begIndex=0&endIndex=20"
 GAME_PATH = "/lol-match-history/v1/games/{}"
@@ -141,6 +141,7 @@ def read_people(game, by_number, timeline=None):
         many = added(*(number(s, part) for part in ("doubleKills", "tripleKills", "quadraKills", "pentaKills")))
         steals = number(s, "objectivesStolen")
         players.append({
+            "final": [i for i in (s.get(f"item{n}") for n in range(6)) if i in KNOWN],
             "number": p["participantId"], "team": p["teamId"], "role": roles[p["participantId"]],
             "champion": by_number.get(p["championId"], "?"), "win": bool(s.get("win")),
             "kills": s.get("kills", 0), "deaths": s.get("deaths", 0), "assists": s.get("assists", 0),
@@ -262,7 +263,60 @@ def read_timeline(timeline, me, rival, minutes_full, items, players):
     if frames:
         result["objectives"], result["last_fight"] = objectives, last
     result["first_item"] = result["items"][0] if result["items"] else None
+    result["back"], result["rival_back"] = first_back(frames, me), first_back(frames, rival)
+    if len(frames) > 4:
+        early = {f.get("participantId", int(k)): f for k, f in (frames[4].get("participantFrames") or {}).items()}.get(me) or {}
+        result["clear"] = early.get("jungleMinionsKilled")
     return result
+
+
+BACK_FROM = 100  # Seconds. What is bought before belongs to the start of the game.
+
+
+def first_back(frames, number_):
+    """When a player went home for the first time and with how much gold: {"at" (seconds), "gold", "cs", "died"}, or None.
+
+    died: it was after a death, so the player did not choose the moment.
+    """
+    if not number_:
+        return None
+    if not any(e.get("type") == "ITEM_PURCHASED" for f in frames for e in f.get("events") or []):
+        return back_from_gold(frames, number_)
+    begin = died = None
+    events = sorted((e for f in frames for e in f.get("events") or []), key=lambda e: e.get("timestamp", 0))
+    for event in events:
+        at, kind = event.get("timestamp", 0) / 1000, event.get("type")
+        if kind == "CHAMPION_KILL" and event.get("victimId") == number_ and begin is None:
+            died = at
+        if kind == "ITEM_PURCHASED" and event.get("participantId") == number_ and at >= BACK_FROM:
+            begin = at
+            break
+    if begin is None:
+        return None
+    # The gold in your pocket in the minute before, because the game does not tell what an item cost.
+    minute = min(len(frames) - 1, int(begin // 60))
+    now = {f.get("participantId", int(k)): f for k, f in (frames[minute].get("participantFrames") or {}).items()}.get(number_) or {}
+    return {"at": round(begin), "gold": now.get("currentGold"), "cs": now.get("minionsKilled", 0) + now.get("jungleMinionsKilled", 0),
+            "died": died is not None and begin - died < 60}
+
+
+SPENT = 250  # So much gold has to be gone from one minute to the next, then something was bought.
+
+
+def back_from_gold(frames, number_):
+    """The first way home when the game does not tell what was bought, like the League client: the gold goes down between two minutes."""
+    rows = [{f.get("participantId", int(k)): f for k, f in (frame.get("participantFrames") or {}).items()}.get(number_) or {} for frame in frames]
+    deaths = [e.get("timestamp", 0) / 60000 for f in frames for e in f.get("events") or []
+              if e.get("type") == "CHAMPION_KILL" and e.get("victimId") == number_]
+    for minute in range(3, len(rows)):
+        old, now = rows[minute - 1], rows[minute]
+        if None in (old.get("currentGold"), now.get("currentGold"), old.get("totalGold"), now.get("totalGold")):
+            return None
+        had = old["currentGold"] + now["totalGold"] - old["totalGold"]
+        if had - now["currentGold"] >= SPENT:
+            return {"at": minute * 60 - 30, "gold": had, "cs": now.get("minionsKilled", 0) + now.get("jungleMinionsKilled", 0),
+                    "died": any(minute - 1.75 <= d <= minute for d in deaths)}
+    return None
 
 
 def read_game(game, timeline, my_number, champions, items, source="client"):
@@ -280,7 +334,7 @@ def read_game(game, timeline, my_number, champions, items, source="client"):
         "players": len(players), "me": players.index(me), "people": [[p[part] for part in PEOPLE] for p in players],
         **{k: me[k] for k in ("kills", "deaths", "assists", "farm", "vision", "damage", "damage_share", "gold_min", "fights",
                               "control", "help", "front", "cleared", "stolen")},
-        "control_wards": me["wards"], "farm_min": me["farm"] / minutes, "vision_min": me["vision"] / minutes,
+        "final": me["final"], "control_wards": me["wards"], "farm_min": me["farm"] / minutes, "vision_min": me["vision"] / minutes,
         "xp_min": me["xp"] / minutes if me["xp"] else None,
         "rival": {k: rival[k] for k in ("champion", "farm", "vision", "damage", "deaths")} if rival else None,
         **read_timeline(timeline, my_number, rival["number"] if rival else None, minutes, items, players),
@@ -326,7 +380,15 @@ def read_kept(games, champions, items):
 
 def rescore(game):
     """Work out the AI score again, for example when there are new players to compare you with."""
+    for part in ("kill_work", "before"):  # Older games from the League client have 0 for everybody, because it does not tell them.
+        place = PEOPLE.index(part)
+        rows = [row for row in game.get("people") or [] if len(row) > place]
+        if rows and not any(row[place] for row in rows):
+            for row in rows:
+                row[place] = None
     ai_score.rescore(game, PEOPLE)
+    if game.get("people") and game.get("deaths_at") and game["deaths_at"][0] < LANES_BEGIN:
+        game["invade"] = game["deaths_at"][0]
 
 
 def my_row(game):
@@ -337,6 +399,11 @@ def my_row(game):
 def my_numbers(game):
     """Your own numbers of one game, in the way ai_score.py compares them."""
     return ai_score.measures(my_row(game), max(1, (game.get("seconds") or game["minutes"] * 60) / 60))
+
+
+def lane_deaths(game):
+    """When you died, without a fight before the minions arrived. That says nothing about how you play your lane."""
+    return [d for d in game["deaths_at"] if d >= LANES_BEGIN]
 
 
 def clock(minute):

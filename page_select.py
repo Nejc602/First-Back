@@ -163,13 +163,15 @@ class SelectPage:
         """What is known about your lane, and what the app would build against this opponent."""
         app, champions, role, rival = self.app, self.app.champions, select["me"]["role"], select["rival"]
         free = len(select["enemies"]) < 5
+        if not rival and key and not select["enemies"]:
+            self.plan(b, x, y + 52, wide, key, role, select)
         if not rival:
             b.put(x, y + 14, "Who do you play against?", "head")
             b.put(x, y + 36, "Click an enemy above as soon as you know. The runes, spells and items then fit your opponent." if select["enemies"]
                   else "The enemies appear above one after the other. If you know your opponent already, choose him here.", "small", "quiet")
             if free:
                 b.button(x + wide, y + 2, "Choose from all champions", lambda: self.choose("rival"), "plain", "champions", "e")
-            return y + 40
+            return y + (52 + 104 if key and not select["enemies"] else 40)
         name = champions[rival]["name"]
         end = b.put(x, y + 14, f"You against {name}", "head")
         if any(e["champion"] == rival and e["guess"] for e in select["enemies"]):
@@ -202,6 +204,7 @@ class SelectPage:
         others = [(e["champion"], e["role"]) for e in select["enemies"] if e["champion"] != rival]
         plan = item_logic.plan_against(key, role, rival, others, app.info["items"], app.info["champions"], app.real_games_of(key, None)[0])
         if plan:
+            app.keep_plan(key, role, plan)
             items, left, space = app.info["items"], x + half + 24, (wide - half - 44) / 5
             parts = (("First item", "first", "gold"), ("If behind", "behind", "loss"), ("If even", "even", "text"),
                      ("If ahead", "ahead", "win"), ("Boots", "boots", "quiet"))
@@ -216,6 +219,24 @@ class SelectPage:
             b.line(x + half + 4, y + 18, x + half + 4, end - 2)
         b.card(x, y, wide, end + 14 - y, 14, "panel", under=start)
         return end + 14
+
+    def plan(self, b, x, y, wide, key, role, select):
+        """What the app would build as long as no enemy is known. In the match it begins with the same first item."""
+        app = self.app
+        plan = item_logic.plan_against(key, role, None, [], app.info["items"], app.info["champions"], app.real_games_of(key, None)[0])
+        b.card(x, y, wide, 90, 14, "panel")
+        if not plan:
+            b.put(x + 24, y + 50, "No build is known for this champion here yet.", "body", "quiet")
+            return
+        app.keep_plan(key, role, plan)
+        items, place = app.info["items"], x + 24
+        for title, part, color in (("First item", "first", "gold"), ("Then", "even", "text"), ("Boots", "boots", "quiet")):
+            b.put(place, y + 26, title, "label", color)
+            for n, (item, why) in enumerate(plan[part]):
+                b.picture(place + 48 * n, y + 36, "item", item, 40, tip=f"{items[str(item)]['name']}, {items[str(item)]['gold']:,} gold. {why}")
+            place += max(110, 48 * len(plan[part]) + 40)
+        b.write(place + 10, y + 45, "Without an opponent the app plans for a usual enemy team. It gets exact as soon as you see the enemies, and your "
+                "match begins with the same plan.", "small", "quiet", x + wide - place - 40, "w")
 
     def bans(self, b, x, y, wide, select, lanes):
         champions = self.app.champions
@@ -256,7 +277,11 @@ class SelectPage:
         if note:
             y = b.write(x, y, note, "body", "quiet", wide)
         else:
-            b.put(x, y + 14, "Your champions for this match", "head")
+            end = b.put(x, y + 14, "Your champions for this match", "head")
+            needs = champ_select.team_needs([a["champion"] for a in select["allies"]], self.app.champions)
+            if needs:
+                b.put(end + 18, y + 13, f"Your team still needs {' and '.join(filter(None, (', '.join(needs[:-1]), needs[-1])))}.", "strong", "gold",
+                      width=x + wide - end - 20)
             y += 28
             gap, some = 14, advice["ranked"][:3]
             space, start, ends = (wide - 2 * gap) / 3, b.mark(), []

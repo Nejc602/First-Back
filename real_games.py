@@ -16,6 +16,7 @@ your own games.
 
 import gzip
 import json
+import os
 import random
 import re
 import sqlite3
@@ -35,6 +36,7 @@ import match_history
 FOLDER = Path(__file__).resolve().parent
 KEY_FILE = FOLDER / "riot_key.txt"
 DATA_FILE = FOLDER / "real_games.db"
+SHARED_FILE = FOLDER / "shared_games.db"  # The games that came with the app, see installer/make_games.py.
 DATA_VERSION = 4
 ADDRESS = "https://{}.api.riotgames.com"
 
@@ -176,11 +178,75 @@ def database():
     return db
 
 
+SHARED_TABLES = ("games", "builds", "lanes", "players")
+SHARED_OVERLAP = .5  # When you have read so many of the shared games yourself, they are yours already, and yours count alone.
+
+
+def unpack_shared():
+    """Put the games that came with the app into shared_games.db. Only when there are new ones. Your own games are never changed."""
+    try:
+        import shared_games
+    except ImportError:
+        return False  # This version of the app came without any.
+    if SHARED_FILE.exists():
+        with closing(sqlite3.connect(SHARED_FILE, timeout=15)) as db:
+            if db.execute("PRAGMA user_version").fetchone()[0] == shared_games.NUMBER:
+                return False
+    new = SHARED_FILE.with_name(SHARED_FILE.name + ".new")
+    new.unlink(missing_ok=True)
+    with closing(sqlite3.connect(new)) as db, db:
+        for table in TABLES:
+            db.execute(table)
+        for table, (columns, rows) in shared_games.load().items():
+            if table in SHARED_TABLES:
+                db.executemany(f"INSERT INTO {table} ({', '.join(columns)}) VALUES ({', '.join('?' * len(columns))})", rows)
+        db.execute(f"PRAGMA user_version = {int(shared_games.NUMBER)}")
+    os.replace(new, SHARED_FILE)
+    return True
+
+
+def have_games():
+    return DATA_FILE.exists() or SHARED_FILE.exists()
+
+
+def reading():
+    """All saved games to read from: your own and the ones that came with the app, as if they were in one file."""
+    db = database()
+    if SHARED_FILE.exists():
+        try:
+            db.execute("ATTACH ? AS shared", (str(SHARED_FILE),))
+            theirs = db.execute("SELECT COUNT(*) FROM shared.games").fetchone()[0]
+            both = db.execute("SELECT COUNT(*) FROM shared.games WHERE id IN (SELECT id FROM main.games)").fetchone()[0]
+            if theirs and both < SHARED_OVERLAP * theirs:
+                for table in SHARED_TABLES:
+                    columns = ", ".join(row[1] for row in db.execute(f"PRAGMA shared.table_info({table})"))
+                    number = ", rowid AS rowid" if table == "players" else ""
+                    db.execute(f"CREATE TEMP VIEW {table} AS SELECT {columns}{number} FROM main.{table} UNION ALL "
+                               f"SELECT {columns}{', -rowid AS rowid' if number else ''} FROM shared.{table}")
+                db.commit()
+        except sqlite3.DatabaseError:
+            pass  # A broken file: your own games are enough.
+    return db
+
+
+def champion_average(champion, role, least=15):
+    """What real players of exactly this champion reach in this role, or None when fewer than that many are saved."""
+    if not have_games():
+        return None
+    with closing(reading()) as db:
+        rows = db.execute(f"SELECT {', '.join(PLAYER_PARTS)} FROM players WHERE champion = ? AND role = ? AND {ALL_NUMBERS} LIMIT 3000",
+                          (champion, role)).fetchall()
+    if len(rows) < least:
+        return None
+    found = [dict(zip(PLAYER_PARTS, row)) for row in rows]
+    return averages([ai_score.measures(p, p["minutes"]) for p in found])
+
+
 def count_games(patch):
     """How many real games are saved for this patch."""
-    if not DATA_FILE.exists():
+    if not have_games():
         return 0
-    with closing(database()) as db:
+    with closing(reading()) as db:
         return db.execute("SELECT COUNT(*) FROM games WHERE used = 1 AND patch = ?", (patch,)).fetchone()[0]
 
 
@@ -189,9 +255,9 @@ def games_of(champion, role, patch):
 
     With None as the role, the games of all roles come together.
     """
-    if not DATA_FILE.exists():
+    if not have_games():
         return [], patch
-    with closing(database()) as db:
+    with closing(reading()) as db:
         where, who = "champion = ? AND role = ?", (champion.lower(), role)
         if role is None:
             where, who = "champion = ?", who[:1]
@@ -228,9 +294,9 @@ def item_orders(games, length):
 
 def lane_results(role):
     """{(champion, opponent): (games, wins)} for everyone in this role."""
-    if not role or not DATA_FILE.exists():
+    if not role or not have_games():
         return {}
-    with closing(database()) as db:
+    with closing(reading()) as db:
         found = db.execute("SELECT champion, rival, SUM(games), SUM(wins) FROM lanes WHERE role = ? "
                            "GROUP BY champion, rival", (role,)).fetchall()
     return {(champion, rival): (games, wins) for champion, rival, games, wins in found}
@@ -238,10 +304,10 @@ def lane_results(role):
 
 def roles_played():
     """{champion: {role: games}}: how often every champion was played in each role."""
-    if not DATA_FILE.exists():
+    if not have_games():
         return {}
     found = {}
-    with closing(database()) as db:
+    with closing(reading()) as db:
         for champion, role, games in db.execute("SELECT champion, role, SUM(games) FROM lanes GROUP BY champion, role"):
             found.setdefault(champion, {})[role] = games
     return found
@@ -249,9 +315,9 @@ def roles_played():
 
 def standard_games(patch, where=ALL_NUMBERS):
     """{rank: games} that were read for the AI score."""
-    if not DATA_FILE.exists():
+    if not have_games():
         return {}
-    with closing(database()) as db:
+    with closing(reading()) as db:
         return {rank: rows // 10 for rank, rows in
                 db.execute(f"SELECT rank, COUNT(*) FROM players WHERE patch = ? AND {where} GROUP BY rank", (patch,))}
 
@@ -261,10 +327,10 @@ def players_of(rank, role=None):
 
     With a role also players that were read by an older version of the app, with fewer numbers.
     """
-    if not rank or not DATA_FILE.exists():
+    if not rank or not have_games():
         return {}, 0
     where, who, each = (f"rank = ? AND {ALL_NUMBERS}", (rank,), 10) if role is None else ("rank = ? AND role = ?", (rank, role), 2)
-    with closing(database()) as db:
+    with closing(reading()) as db:
         rows = db.execute(f"SELECT {', '.join(PLAYER_PARTS)} FROM players WHERE {where} ORDER BY rowid DESC LIMIT ?",
                           (*who, each * STANDARD_USED)).fetchall()
     found = {}
@@ -326,9 +392,9 @@ def averages(players):
 
 def games_per_rank(where="1"):
     """{rank: games} that a comparison with this rank can use. With ALL_NUMBERS only the ones for the AI score."""
-    if not DATA_FILE.exists():
+    if not have_games():
         return {}
-    with closing(database()) as db:
+    with closing(reading()) as db:
         return {rank: min(STANDARD_USED, rows // 10) for rank, rows in
                 db.execute(f"SELECT rank, COUNT(*) FROM players WHERE {where} GROUP BY rank")}
 
@@ -519,7 +585,8 @@ class Reader(threading.Thread):
 
     def run(self):
         try:
-            if DATA_FILE.exists():
+            unpack_shared()
+            if have_games():
                 forget_old(self.patch)
                 self.games, self.standard = count_games(self.patch), standard_games(self.patch)
                 self.with_players = sum(standard_games(self.patch, "1").values())
@@ -642,7 +709,7 @@ class Reader(threading.Thread):
         most = 5 if self.standard.get(source.rank, 0) < STANDARD_GAMES else 20
         found = self.ask(SERVERS[source.server][1], f"/lol/match/v5/matches/by-puuid/{player}/ids?queue={RANKED_SOLO}"
                                                     f"&startTime={self.since}&count={most}") or []
-        with closing(database()) as db:
+        with closing(reading()) as db:
             source.waiting.extend(i for i in found if i not in source.waiting
                                   and not db.execute("SELECT 1 FROM games WHERE id = ?", (i,)).fetchone())
 

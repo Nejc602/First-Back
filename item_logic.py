@@ -118,6 +118,25 @@ LOST_CHAPTER = 3802  # One item from it is enough, so the other options skip it 
 BIG_PART = 800  # With this much gold in parts, the app treats the item as the one you are building.
 MANA_ITEMS = {6655, 3118, 2503, 6657, 3003}  # One of these is usually enough mana.
 
+# Two items that only make sense against certain abilities. How much each champion is a reason for them, 1 is enough alone.
+# Zhonya's Hourglass: an ultimate or a jump that kills you unless you are untouchable for a moment.
+STASIS_NEED = {
+    "zed": 1.1, "karthus": 1, "masteryi": 1, "fizz": 1, "rengar": 1, "fiddlesticks": .9, "nocturne": .85, "vi": .85, "talon": .85, "khazix": .85,
+    "naafiri": .85, "camille": .85, "akali": .85, "katarina": .85, "samira": .85, "evelynn": .85, "briar": .85, "locke": .85, "diana": .75,
+    "qiyana": .75, "kennen": .75, "kayn": .75, "shaco": .7, "veigar": .65, "kassadin": .65, "warwick": .6, "pantheon": .6, "monkeyking": .55,
+    "syndra": .55, "jarvaniv": .5, "irelia": .5, "leesin": .5, "hecarim": .5, "viego": .5, "yone": .5, "ambessa": .5, "ekko": .5,
+    "missfortune": .5, "tryndamere": .45, "caitlyn": .45, "yasuo": .4, "jax": .4, "xinzhao": .4, "kled": .4, "tristana": .4, "leblanc": .4}
+# Banshee's Veil: one ability that catches you, and then you die.
+SHIELD_NEED = {
+    "blitzcrank": 1, "malzahar": 1, "morgana": .95, "ashe": .85, "thresh": .8, "zoe": .8, "skarner": .8, "leblanc": .7, "nautilus": .7, "pyke": .7,
+    "lux": .7, "lissandra": .7, "twistedfate": .7, "elise": .65, "veigar": .6, "syndra": .6, "vi": .6, "nocturne": .6, "ahri": .55, "neeko": .5,
+    "annie": .5, "varus": .5, "hwei": .5, "rammus": .5}
+# They start fights in the middle of the enemies, so for them Zhonya's Hourglass is a normal item.
+STASIS_CHAMPIONS = name_set("Fiddlesticks Kennen Neeko Swain Vladimir Morgana Galio Rumble")
+NEED_ONE, NEED_TWO = .95, 1.5  # One enemy who is a reason alone, or two together.
+RIVAL_NEED, KILLER_NEED = 1.3, .2  # Your lane opponent counts more, and everybody who has killed you in this match already.
+PLANNED = (18, 11, 6)  # Points for the items that champ select planned after your first one, so the plan only changes for a good reason.
+
 # Only one item from each group may be owned.
 GROUPS = [
     {3033, 3036, 6694, 3302, 3071}, {3135, 3137, 8010, 3302}, {3053, 3156, 6673, 2525},
@@ -517,6 +536,23 @@ def clamp(value, low, high):
     return max(low, min(high, value))
 
 
+def reasons_for(needs, enemies, lane):
+    """The enemies who make one of the two special items necessary, the biggest reason first. Empty when it is not.
+
+    needs: STASIS_NEED or SHIELD_NEED. An enemy who is far behind is no reason, and one who is fed is a bigger one.
+    """
+    found = []
+    for p in enemies:
+        size = needs.get(p["key"].lower(), 0) * clamp(p["weight"], .5, 1.4)
+        if lane and lane["key"] == p["key"]:
+            size *= RIVAL_NEED
+        found.append((size * (1 + KILLER_NEED * min(3, p.get("killed_me", 0))), p))
+    found = sorted((f for f in found if f[0] > .3), key=lambda f: -f[0])
+    if not found or found[0][0] < NEED_ONE and sum(size for size, _ in found[:2]) < NEED_TWO:
+        return []
+    return [p for _, p in found[:1 if found[0][0] >= NEED_ONE and (len(found) < 2 or found[1][0] < .6) else 2]]
+
+
 def lane_points(item_id, item, lane, style, safe):
     """Points for how your lane goes. Yields (points, sentence or None). safe: you already own a protecting item."""
     push, rival = lane["level"], lane["rival"]
@@ -617,7 +653,8 @@ def advise(game, items, champions):
     me, enemies = game["me"], sorted(game["enemies"], key=lambda p: -p["strength"])
     average = sum(p["strength"] for p in enemies) / len(enemies)
     for p in enemies:
-        p["weight"] = (p["strength"] / average) ** 1.5
+        p["killed_me"] = (game.get("killed_by") or {}).get(p["key"].lower(), 0)
+        p["weight"] = (p["strength"] / average) ** 1.5 * (1 + .12 * min(3, p["killed_me"]))  # Who kills you matters more.
         p["threat"] = p["weight"] * DAMAGE_ROLE.get(p["style"], 1)
 
     def average_of(stat):
@@ -674,6 +711,16 @@ def advise(game, items, champions):
             also_first, order = order[1:3], order[:1] or [build["items"][0]]
     elif order and not done and MY_FIRST.get(key, order[0]) != order[0]:
         also_first, order = [order[0]], [MY_FIRST[key], *(i for i in order if i != MY_FIRST[key])]
+    # What champ select told you stays the plan, so the match does not begin with something else.
+    plan = game.get("plan")
+    plan = plan if plan and plan["key"] == key and plan["first"] not in finished - built else None
+    planned = []
+    if plan and not done and str(plan["first"]) in items:
+        also_first = [i for i in [*order[:1], *also_first] if i != plan["first"]][:2]
+        order = [plan["first"], *(i for i in order if i != plan["first"])]
+        order = order if not real else order[:1]
+    elif plan and built == {plan["first"]}:
+        planned = plan["behind" if push < 0 else "ahead" if push > 0 else "even"]
     also_first = list(dict.fromkeys(also_first))
     usual, kind = set(order) | set(also_first), "support tank" if style == "tank" and role == "Support" else style
 
@@ -689,6 +736,13 @@ def advise(game, items, champions):
     if key in NEVER_BURN:
         allowed -= BURN_ITEMS
         order, also_first = [i for i in order if i in allowed], [i for i in also_first if i in allowed]
+    # Zhonya's Hourglass and Banshee's Veil only when somebody makes them necessary, or when you have started to build them.
+    stasis, veil = reasons_for(STASIS_NEED, enemies, lane), reasons_for(SHIELD_NEED, enemies, lane)
+    for item_id, needed_now in ((3157, stasis or key in STASIS_CHAMPIONS), (3102, veil or ap > .66)):
+        if not needed_now and str(item_id) in items and items[str(item_id)]["gold"] - cost_left(item_id, owned_ids, items)[0] < BIG_PART:
+            allowed.discard(item_id)
+            order, also_first = [i for i in order if i != item_id], [i for i in also_first if i != item_id]
+            planned = [i for i in planned if i != item_id]
     if chosen:
         allowed.add(chosen)
 
@@ -751,8 +805,14 @@ def advise(game, items, champions):
         if style in ("mage", "battlemage", "aphit", "enchanter"):
             if item_id == 3157:
                 add("untouchable", clamp((ad - .6) * 150, 0, 22) * (.3 if style == "enchanter" else 1))
+                if stasis:
+                    fit, needed = fit + 16, needed + NEEDED_NEW
+                    reasons.append((50, f"you need it against {listing(stasis)}: you are untouchable while their burst is on you"))
             if item_id == 3102:
                 add("spell shield", clamp((ap - .6) * 110, 0, 16))
+                if veil:
+                    fit, needed = fit + 8, needed + NEEDED_NEW
+                    reasons.append((40, f"blocks the ability with which {listing(veil)} {'catches' if len(veil) == 1 else 'catch'} you"))
         if item["wounds"]:
             text = f"cuts the healing of {listing(healers)}" if healers else None
             if style in MARKSMEN:  # The healing has already decided how likely Mortal Reminder is.
@@ -812,7 +872,10 @@ def advise(game, items, champions):
             fit = plain - start + 122 - 4 * also_first.index(item_id)
             reasons.append((58, seen if real else f"other good first item for {name}"))
         elif place is not None:
-            reasons.append((30 if real else 4, seen))
+            reasons.append((30 if real else 4, seen if done or real else f"usually built later on {name}"))
+        if item_id in planned:
+            fit += PLANNED[min(planned.index(item_id), len(PLANNED) - 1)]
+            reasons.append((29, "planned in champ select" if plan.get("select") else "fits these enemies"))
         if place is None and item_id not in also_first and counted.get(item_id):
             reasons.append((2, f"built in {counted[item_id]} of {total} real {name} games"
                             + (" that got this far" if done and total == seen_all["far"] else "")))
@@ -908,7 +971,8 @@ def advise(game, items, champions):
         elif style in ("mage", "battlemage", "aphit"):
             health_note = f"{listing(bulky)}. Burn items like Liandry's do not suit {me['champion']}"
 
-    return {"health": health_note, "options": [] if done >= 6 else options, "boots": boots, "healing": wound_note, "full": done >= 6,
+    after = [i for i in (plan["behind" if push < 0 else "ahead" if push > 0 else "even"] if plan and not done else ()) if i in allowed]
+    return {"after": after, "from_select": bool(plan and plan.get("select") and not done), "health": health_note, "options": [] if done >= 6 else options, "boots": boots, "healing": wound_note, "full": done >= 6,
             "damage": "mostly physical" if ad > .62 else "mostly magic" if ad < .38 else "a mix of physical and magic",
             "ad": round(100 * ad), "strongest": enemies[0], "scored": first_round, "building": building_now, "lane": lane,
             "source": f"{real['total']} real games{real['what']}" if real else
@@ -937,9 +1001,16 @@ def example_player(champion, team, role, champions, own=(), numbers=EXAMPLE_LANE
 def plan_against(key, role, rival, others, items, champions, games=()):
     """What the app would suggest against this opponent, worked out before the match, so nobody has items yet.
 
-    others: the rest of the enemy team that is known, as [(champion, role), ...]. Returns {"first", "behind", "even", "ahead",
-    "boots"}, each with a list of (item number, reason), or None without a build.
+    others: the rest of the enemy team that is known, as [(champion, role), ...]. Without an opponent (None) a usual enemy team
+    stands in for everybody who is not known. Returns {"first", "behind", "even", "ahead", "boots"}, each with a list of
+    (item number, reason), or None without a build.
     """
+    others = list(others)
+    if not rival:
+        known = {c for c, _ in others} | {key}
+        rival = next(c for c in (EXAMPLE_TEAM.get(role, "ahri"), "ahri", "orianna") if c not in known)
+        others += [(c, r) for r, c in EXAMPLE_TEAM.items() if r != role and c not in known | {rival}][:4 - len(others)]
+
     def ask(own, level):
         me = example_player(key, "A", role, champions, own)
         enemies = [example_player(rival, "B", role, champions, numbers=EXAMPLE_LANE[level]),
@@ -956,6 +1027,12 @@ def plan_against(key, role, rival, others, items, champions, games=()):
     plan = {name: best(ask([first], level), 2) for name, level in (("behind", -1), ("even", 0), ("ahead", 1))}
     return {"first": best(start, 1), **plan,
             "boots": [(boots["id"], f"{boots['reason'][0].upper()}{boots['reason'][1:]}.")] if boots else []}
+
+
+def plan_of(key, role, found, select):
+    """What is kept of plan_against() for the match: only the numbers of the items. select: it was made in champ select."""
+    return {"key": key, "role": role, "select": select, "first": found["first"][0][0],
+            **{state: [item for item, _ in found[state]] for state in ("behind", "even", "ahead")}}
 
 
 def lane_examples(key, role, items, champions, games=()):

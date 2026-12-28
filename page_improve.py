@@ -1,7 +1,8 @@
-"""How to improve: your goal, you next to real players, and what to work on, with numbers, examples and steps."""
+"""How to improve: what you do well, your goal, your game part by part with moments and steps, and you next to real players."""
 
 import ai_score
 import match_coach
+import phases
 import real_games
 from death_map import TIMES
 from look import COLORS
@@ -18,12 +19,12 @@ class ImprovePage:
     title, icon = "How to improve", "improve"
 
     def __init__(self, app):
-        self.app, self.choosing = app, False
+        self.app, self.choosing, self.part, self.studied = app, False, None, (None, None)
         self.board = Board(app.stage, app, self.paint)
 
     def refresh(self):
         app = self.app
-        self.board.show((app.version, self.choosing, repr(app.settings["goal"]), len(app.settings["goals_done"]), app.use_sample,
+        self.board.show((app.version, self.choosing, self.part, repr(app.settings["goal"]), len(app.settings["goals_done"]), app.use_sample,
                          len(app.champions), app.goal_now(), app.compare_rank(), app.my_rank, repr(app.games_per_rank()), self.state(),
                          self.waiting_for()))
 
@@ -33,6 +34,14 @@ class ImprovePage:
     def choose(self, on):
         self.choosing = on
         self.refresh()
+
+    def study(self):
+        """The parts of your game. Worked out again only when there are new games or new players to compare you with."""
+        app = self.app
+        key = app.version, app.use_sample, sum(app.games_per_rank().values()) // 100
+        if key != self.studied[0]:
+            self.studied = key, phases.study(app.shown_games, app.champions, app.same_champion)
+        return self.studied[1]
 
     def show_map(self, topic):
         """Open the death map with all minutes, or only the first ten."""
@@ -59,22 +68,15 @@ class ImprovePage:
         b.put(x, 62, "How to improve", "hero")
         b.put(x, 88, f"From your last {plan['games']} games: {plan['wins']} won, {plan['games'] - plan['wins']} lost, average AI score "
               f"{plan['score']:.0f}.", "body", "quiet")
-        y = self.goal(b, x, 112, wide, plan) + 34
+        found = self.study()
+        y = 112
+        if found:
+            y = self.strengths(b, x, y, wide, found) + 20
+        y = self.goal(b, x, y, wide, plan) + 34
+        if found:
+            y = self.parts(b, x, y, wide, found) + 40
         y = self.compare(b, x, y, wide)
-        b.put(x, y + 14, "What to work on", "page")
-        y = b.write(x, y + 26, "Work on number 1 first. Take only one goal into your next game." if plan["topics"] else
-                    "No clear problem in these games. Keep playing like this.", "body", "quiet") + 14
-        for number, topic in enumerate(plan["topics"], 1):
-            y = self.topic(b, x, y, wide, number, topic) + 16
-        if plan["later"]:
-            y = b.write(x, y, f"After these: {', '.join(t.lower() for t in plan['later'])}.", "body", "quiet", wide) + 8
-        if plan["strengths"]:
-            b.put(x, y + 34, "What you already do well", "page")
-            y += 52
-            for text in plan["strengths"]:
-                b.icon(x + 2, y + 2, "check", "win", 16)
-                y = b.write(x + 30, y, text, "body", "text", wide - 40) + 6
-        return self.champions(b, x, y + 24, wide, plan["champions"]) + MARGIN
+        return self.champions(b, x, y, wide, plan["champions"]) + MARGIN
 
     # ----- The goal -----
 
@@ -238,45 +240,147 @@ class ImprovePage:
         b.card(x, y, wide, bottom - y, 12, "panel", under=start)
         return bottom
 
-    # ----- What to work on -----
+    # ----- What you do well -----
 
-    def topic(self, b, x, y, wide, number, topic):
-        start, pad = b.mark(), 26
-        b.card(x + pad, y + 22, 34, 34, 17, None, "loss", 2)
-        b.put(x + pad + 17, y + 46, number, "name", "loss", "center")
-        b.put(x + pad + 48, y + 47, topic["title"], "page", "text")
-        half = round((wide - 2 * pad) * .47)
-        left, right = x + pad, x + pad + half + 34
-        a = y + 74
-        b.put(left, a + 14, "What your games show", "strong", "title")
-        a += 24
-        for text in topic["numbers"]:
-            a = b.write(left, a, text, "body", "text", half) + 7
-        b.put(left, a + 22, "Examples from your games", "strong", "title")
-        a += 32
-        for text in topic["examples"]:
-            inside = b.mark()
-            end = b.write(left + 14, a + 9, text, "small", "text", half - 28) + 10
-            b.card(left, a, half, end - a, 9, "raised", under=inside)
-            a = end + 8
-        if topic["name"] in ("deaths", "early deaths"):
-            b.button(left - 15, a, "Show me where I died", lambda: self.show_map(topic["name"]), "quiet", "map")
-            a += 40
-        c, room = y + 74, wide - 2 * pad - half - 34
-        b.put(right, c + 14, "How to fix it", "strong", "title")
-        c += 24
-        for step, text in enumerate(topic["steps"], 1):
-            b.put(right + 4, c + 15, step, "strong", "gold")
-            c = b.write(right + 26, c, text, "body", "text", room - 26) + 8
-        for text in topic["tips"]:
-            b.icon(right, c + 2, "star", "gold", 16)
-            c = b.write(right + 26, c, text, "body", "text", room - 26) + 8
-        end = max(a, c) + 8
-        b.icon(left, end + 1, "goal", "gold", 16)
-        b.put(left + 26, end + 14, topic["goal"], "strong", "gold", width=wide - 2 * pad - 30)
-        end += 34
-        b.card(x, y, wide, end - y, 12, "panel", under=start)
+    def strengths(self, b, x, y, wide, found):
+        """Your strongest numbers as big cards, so you see first what already works."""
+        b.put(x, y + 16, "What you already do well", "page", "win")
+        y += 32
+        if not found["strengths"]:
+            b.card(x, y, wide, 58, 12, "win_back")
+            b.icon(x + 22, y + 18, "star", "win")
+            b.put(x + 58, y + 35, "No number stands out yet. The parts below show what is closest to it.", "body")
+            return y + 58
+        some, gap = found["strengths"], 14
+        space, start, ends = (wide - gap * (len(some) - 1)) / len(some), b.mark(), []
+        for n, row in enumerate(some):
+            left = x + (space + gap) * n
+            b.ring(left + 50, y + 54, 64, [(row["points"] / 100, "win")], row["points"], "number", 5)
+            b.put(left + 98, y + 38, row["title"], "small", "win", width=space - 112)
+            top = b.write(left + 98, y + 44, row["text"], "name", "text", space - 112) + 4
+            top = b.write(left + 98, top, f"{row['number']}: {row['you']}. Usual: {row['they']}.", "small", "quiet", space - 112)
+            b.area(left, y, left + space, y + 100, tip=f"Better than {row['points']} of 100 real players with your role and type of champion.")
+            ends.append(max(top + 16, y + 108))
+        for n in range(len(some)):
+            b.card(x + (space + gap) * n, y, space, max(ends) - y, 12, "win_back", "win", 1, under=start)
+        return max(ends)
+
+    # ----- The parts of a game -----
+
+    def parts(self, b, x, y, wide, found):
+        """The parts of a game in a row, like you play them. A click opens one."""
+        b.put(x, y + 14, f"Your game as {found['role']}, part by part", "page")
+        y = b.write(x, y + 26, f"From your last {found['games']} games in this role. The number says how many of 100 real players do worse. Click a part.",
+                    "body", "quiet", wide) + 14
+        chosen = self.part if self.part in {p["id"] for p in found["parts"]} else found["worst"]
+        gap = 8
+        space = (wide - gap * (len(found["parts"]) - 1)) / len(found["parts"])
+        for n, p in enumerate(found["parts"]):
+            left, on, color = x + (space + gap) * n, p["id"] == chosen, {1: "win", 0: "text", -1: "loss"}[p["state"]]
+            b.button_card(left, y, space, 104, p["title"], lambda i=p["id"]: self.open_part(i), 12, "raised" if on else "panel", "gold" if on else None,
+                          tip=p["about"] + ".")
+            b.icon(left + 14, y + 14, p["icon"], "gold" if on else "quiet")
+            if p["trend"]:
+                b.put(left + space - 14, y + 30, "better" if p["trend"] > 0 else "worse", "tiny strong", "win" if p["trend"] > 0 else "loss", "e")
+            b.put(left + 14, y + 60, p["title"], "strong", "text", width=space - 22)
+            end = b.put(left + 14, y + 88, "-" if p["score"] is None else p["score"], "number", color if p["score"] is not None else "dim")
+            if p["id"] == found["worst"] and p["state"] < 1 and space > 120:
+                b.put(end + 10, y + 86, "start here", "small", "gold")
+        return self.part_page(b, x, y + 118, wide, next(p for p in found["parts"] if p["id"] == chosen), found)
+
+    def part_page(self, b, x, y, wide, p, found):
+        """One part: your numbers, the moments that cost you the most, and what to do in the next game."""
+        start, pad, top = b.mark(), 26, y
+        end = b.put(x + pad, y + 42, p["title"], "page")
+        words = {1: "good", 0: "average", -1: "work on this"}[p["state"]] if p["score"] is not None else "not known yet"
+        b.put(end + 14, y + 41, words, "strong", {1: "win", 0: "quiet", -1: "loss"}[p["state"]])
+        if p["known"]:
+            text = f"Your last {phases.NEWER} games next to the ones before: " + (
+                "better" if p["trend"] > 0 else "worse" if p["trend"] < 0 else "about the same") + f" ({p['score_before']} to {p['score_now']})."
+            b.put(x + wide - pad, y + 41, text, "small", {1: "win", 0: "quiet", -1: "loss"}[p["trend"]], "e")
+        half = round((wide - 2 * pad) * .54)
+        left, right, room = x + pad, x + pad + half + 34, wide - 2 * pad - half - 34
+        a = c = y + 66
+        a = self.part_numbers(b, left, a, half, p)
+        a = self.part_moments(b, left, a + 14, half, p)
+        b.put(right, c + 14, "What to do in your next game", "strong", "title")
+        c += 26
+        for step, text in enumerate(p["steps"], 1):
+            b.card(right, c + 1, 22, 22, 11, "raised")
+            b.put(right + 11, c + 17, step, "label", "gold", "center")
+            c = max(b.write(right + 34, c + 1, text, "body", "text", room - 34), c + 24) + 10
+        for text in p["tips"]:
+            b.icon(right + 3, c + 2, "star", "gold", 16)
+            c = b.write(right + 34, c, text, "body", "text", room - 34) + 10
+        c = self.part_goal(b, right, c + 6, room, p)
+        if p["id"] in ("alive", "lane", "duo", "vision"):
+            b.button(right - 15, c + 4, "Show me where I died", lambda: self.show_map("early deaths" if p["id"] in ("lane", "duo") else "deaths"), "quiet", "map")
+            c += 42
+        end = max(a, c) + 16
+        b.card(x, top, wide, end - top, 12, "panel", under=start)
         return end
+
+    def part_numbers(self, b, x, y, wide, p):
+        b.put(x, y + 14, "Your numbers", "strong", "title")
+        if not p["numbers"]:
+            return b.write(x, y + 24, p["sorry"] or "Not enough games with these numbers yet.", "body", "quiet", wide) + 6
+        close = any(row[4] for row in p["numbers"])
+        b.put(x + wide - 92, y + 14, "you", "small", "quiet", "e")
+        b.put(x + wide, y + 14, "opponent" if p["id"] == "back" else "they", "small", "quiet", "e")
+        y += 24
+        for name, you, they, better, same in p["numbers"]:
+            b.line(x, y, x + wide, y)
+            end = b.put(x, y + 22, name, "body", width=wide - 210)
+            if same:
+                b.icon(end + 6, y + 9, "champions", "gold", 16)
+            b.put(x + wide - 92, y + 22, you, "strong", {1: "win", 0: "text", -1: "loss"}[better], "e")
+            b.put(x + wide, y + 22, they, "body", "quiet", "e")
+            y += 33
+        if p["id"] != "back":
+            y = b.write(x, y + 4, "With the crown: next to real players of exactly your champion. The others: your role and type of champion." if close else
+                        "Next to real players with your role and type of champion.", "small", "dim", wide)
+        return y + 6
+
+    def part_moments(self, b, x, y, wide, p):
+        """What happened, when, and what it cost. A click opens the game."""
+        b.put(x, y + 14, "What cost you the most", "strong", "title")
+        if p["cost"]:
+            b.put(x + wide, y + 14, f"{abs(p['cost']):.0f}% chance to win per game", "small", "loss", "e")
+        y += 26
+        if not p["moments"]:
+            return b.write(x, y, "Nothing big in your last games.", "body", "quiet", wide) + 6
+        for game, when, text, points in p["moments"]:
+            inside = max(46, b.height_of(text, "small", wide - 190) + 26)
+            name = self.app.champions.get(game["champion"], {}).get("name", game["champion"])
+            b.button_card(x, y, wide, inside, f"Moment {game['id']} {when}", lambda i=game["id"]: self.open_game(i), 9, "raised",
+                          tip=f"{name}, {'won' if game['win'] else 'lost'}, {day(game)}. Click to open the game.")
+            b.champion(x + 10, y + inside / 2 - 14, game["champion"], 28)
+            b.put(x + 50, y + inside / 2 + 5, when, "label", "gold")
+            b.write(x + 112, y + inside / 2, text, "small", "text", wide - 190, "w")
+            if points:
+                b.put(x + wide - 12, y + inside / 2 + 5, f"\u2212{abs(points):.1f}%", "strong", "loss", "e")
+            y += inside + 6
+        return y
+
+    def part_goal(self, b, x, y, wide, p):
+        """The goal that belongs to this part, with a button to take it."""
+        aim, goal = p["aim"], self.app.settings["goal"] or {}
+        text = match_coach.goal_text(aim)
+        if (aim["topic"], aim["limit"]) == (goal.get("topic"), goal.get("limit")):
+            b.icon(x + 3, y + 3, "goal", "win", 16)
+            return b.write(x + 34, y, f"This is your goal: {text}.", "strong", "win", wide - 34) + 8
+        if self.app.use_sample:
+            return y
+        b.button(x, y, f"Make it my goal: {text}" if len(text) < 34 else "Make this my goal", lambda: self.take_goal(aim), "gold")
+        return y + 44
+
+    def open_part(self, part):
+        self.part = part
+        self.refresh()
+
+    def open_game(self, number):
+        self.app.pages["history"].open_game(number)
+        self.app.go("history")
 
     # ----- Your champions -----
 

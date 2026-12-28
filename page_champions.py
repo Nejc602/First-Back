@@ -21,13 +21,14 @@ class ChampionsPage:
         self.app, self.note, self.update_note, self.report_note = app, "", "", ""
         self.news_at = 0
         most = max(ROLES, key=lambda r: len(app.settings["mains"][r]))
-        self.role = most if app.settings["mains"][most] else "Mid"
+        played = [g["role"] for g in app.games if g["role"]]  # Without a choice the role you really play.
+        self.role = most if app.settings["mains"][most] else max(sorted(set(played)), key=played.count, default=ROLES[0])
         self.board = Board(app.stage, app, self.paint)
         self.grid = ChampionGrid(self.board, app, self.click)
 
     def refresh(self):
         self.board.show((self.role, repr(self.app.settings["mains"]), self.note, self.update_note, self.report_note,
-                         self.app.league_folder, len(self.app.champions)))
+                         self.app.league_folder, len(self.app.champions), self.app.settings["scout"]))
 
     def escape(self):
         self.grid.field.set("")
@@ -47,6 +48,13 @@ class ChampionsPage:
         problem = self.app.save_settings()
         if problem:
             self.note = problem
+        self.refresh()
+
+    def flip_scout(self):
+        self.app.settings["scout"] = not self.app.settings["scout"]
+        self.app.save_settings()
+        if not self.app.settings["scout"]:
+            self.app.scout.forget()
         self.refresh()
 
     def put_on_desktop(self):
@@ -119,6 +127,11 @@ class ChampionsPage:
         end = b.button(x, y, "Copy a problem report", self.copy_report, "plain", "copy")
         b.put(end + 14, y + 23, self.report_note or "Something does not work? This tells what went wrong, without names and without your key.",
               "small", "quiet", width=wide - end)
+        y += 46
+        on = self.app.settings["scout"]
+        b.switch(x + 4, y + 9, "Look up my enemies when a match begins", on, self.flip_scout)
+        b.put(x + 330, y + 22, "Their rank and last games, from the open League client. Nothing is saved, and who hides the name is left out.", "small", "quiet",
+              width=wide - 330)
         y += 46
         end = b.button(x, y, "See the fireworks", self.app.example_fireworks, "plain", "party")
         b.put(end + 14, y + 23, "They come by themselves when you reach a new division or a new rank.", "small", "quiet",

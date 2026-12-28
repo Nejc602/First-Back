@@ -450,10 +450,36 @@ def rank_names(ranks):
 
 # ---------- One game ----------
 
-def study(p, minutes, aram=False):
-    """Everything about how one player played: the score, the areas, every number and who it was compared with."""
+FRONT_DEATHS = ("deaths", "dead_time", "caught", "given", "costly", "late_deaths", "fight_first")
+FRONT_EASE = .62  # 1 would change nothing. With this, deaths that only 20 of 100 players top count like 37 of 100.
+
+
+def only_fronts(players):
+    """The places of players who are the only front line of their team: one tank, or one fighter without any tank.
+
+    Somebody has to go in first there, so deaths are a part of the job. It only counts for those who really took the damage.
+    """
+    found = set()
+    for team in {p["team"] for p in players}:
+        side = [(n, p) for n, p in enumerate(players) if p["team"] == team]
+        kinds = {n: type_of(p["champion"]) for n, p in side}
+        fronts = [n for n, kind in kinds.items() if kind == "tank"] or [n for n, kind in kinds.items() if kind == "fighter"]
+        if len(side) == 5 and len(fronts) == 1:
+            taken = {n: p.get("front") for n, p in side}
+            if taken[fronts[0]] is None or taken[fronts[0]] >= sorted((v or 0 for v in taken.values()), reverse=True)[1]:
+                found.add(fronts[0])
+    return found
+
+
+def study(p, minutes, aram=False, front=False):
+    """Everything about how one player played: the score, the areas, every number and who it was compared with.
+
+    front: this player was the only front line of the team, so deaths count less.
+    """
     group, found = group_of(p["role"], p["champion"], aram), measures(p, minutes)
     points = group.points(found, p["champion"])
+    if front:
+        points.update({part: points[part] ** FRONT_EASE for part in FRONT_DEATHS if part in points})
     areas = {area: group.area(area, value) for area, value in group.areas_of(points).items()
              if value is not None and group.weights[area]}
     score = group.score(group.total(areas))
@@ -469,7 +495,7 @@ def details(game, columns):
         return []
     minutes = max(1, (game.get("seconds") or game["minutes"] * 60) / 60)
     me = dict(zip(columns, game["people"][game["me"]]))
-    found = study(me, minutes, game["aram"])
+    found = study(me, minutes, game["aram"], bool(game.get("only_front")))
     rows = []
     for area, value in sorted(found["areas"].items(), key=lambda a: -found["group"].weights[a[0]]):
         numbers = []
@@ -488,7 +514,9 @@ def rescore(game, columns):
         return  # Saved by an older version. It keeps its old score until it is read again.
     minutes = max(1, (game.get("seconds") or game["minutes"] * 60) / 60)
     players, me = [dict(zip(columns, row)) for row in game["people"]], game["me"]  # Older games have fewer columns.
-    found = [study(p, minutes, game["aram"]) for p in players]
+    fronts = set() if game["aram"] else only_fronts(players)
+    found = [study(p, minutes, game["aram"], n in fronts) for n, p in enumerate(players)]
+    game["only_front"] = me in fronts
     scores = [f["score"] for f in found]
     mates = [scores[n] for n, p in enumerate(players) if p["team"] == players[me]["team"] and n != me]
     group = found[me]["group"]

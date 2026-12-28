@@ -1,6 +1,7 @@
 """Progress: after every 5 games a small report. It shows what got better and what got worse next to the 5 games before."""
 
 import ai_score
+import match_coach
 import progress
 from look import COLORS, mix
 from match_history import day, signed
@@ -19,7 +20,7 @@ class ProgressPage:
 
     def refresh(self):
         app = self.app
-        self.board.show((app.version, self.chosen, app.use_sample, len(app.champions), len(app.progress["blocks"]), app.rank,
+        self.board.show((app.version, self.chosen, app.use_sample, len(app.champions), len(app.progress["blocks"]), app.rank, repr(app.settings["goal"]),
                          ai_score.score_note()))
         if self.board.winfo_ismapped():
             app.report_seen()
@@ -106,8 +107,7 @@ class ProgressPage:
         steps = sorted((r for r in found["better"] + found["worse"] if not r["for_role"]), key=lambda r: r["change"])
         if steps and steps[-1]["state"] > 0:
             a = self.step(b, x + 24, a + 12, "improve", "win", f"Biggest step forward: {self.named(steps[-1])}.", half - 40)
-        if steps and steps[0]["state"] < 0:
-            a = self.step(b, x + 24, a + 8, "goal", "loss", f"Work on this next: {self.named(steps[0])}.", half - 40)
+        a = self.work_on(b, x + 24, a + 14, half - 40, found)
         c = self.side(b, x + half + 20, y + 24, wide - half - 44, found)
         y = max(a, c) + 22
         y = self.table(b, x + 24, y, wide - 48, found) + 18
@@ -117,6 +117,30 @@ class ProgressPage:
 
     def named(self, row):
         return f"{row['name'][0].lower() if row['name'][:2] not in ('CS', 'XP') else row['name'][0]}{row['name'][1:]}, {row['before']} to {row['now']}"
+
+    def work_on(self, b, x, y, wide, found):
+        """What to work on next: the number, what to do about it, and a button that makes it your goal."""
+        step = progress.next_step(found)
+        if not step:
+            return y
+        start, row, aim = b.mark(), step["row"], step["aim"]
+        name = row["name"][0].lower() + row["name"][1:] if row["name"][:2] not in ("CS", "XP") else row["name"]
+        b.icon(x + 16, y + 16, "goal", "gold", 16)
+        b.put(x + 42, y + 29, "Work on this next", "strong", "gold")
+        end = b.write(x + 16, y + 42, f"{name[0].upper()}{name[1:]}: {row['before']} to {row['now']}." if step["worse"] else
+                      f"{name[0].upper()}{name[1:]}: {row['now']}. Better than only {row['to']:.0f} of 100 players in your role.", "strong", "text", wide - 32) + 4
+        end = b.write(x + 16, end, step["tip"], "body", "text", wide - 32) + 10
+        goal = self.app.settings["goal"] or {}
+        text = match_coach.goal_text(aim, start=True)
+        if (aim["topic"], aim["limit"]) == (goal.get("topic"), goal.get("limit")):
+            b.icon(x + 16, end + 3, "check", "win", 16)
+            b.put(x + 40, end + 16, f"This is your goal: {text[0].lower()}{text[1:]}.", "strong", "win", width=wide - 56)
+            end += 30
+        else:
+            b.button(x + 16, end, f"Make it my goal: {text[0].lower()}{text[1:]}", lambda: self.app.choose_goal(aim), "gold", high=34)
+            end += 48
+        b.card(x, y, wide, end - y, 10, "raised", under=start)
+        return end
 
     def step(self, b, x, y, icon, color, text, room):
         b.icon(x, y + 2, icon, color, 16)

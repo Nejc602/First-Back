@@ -16,7 +16,7 @@ from math import prod
 from pathlib import Path
 
 import builds
-from item_logic import AD_SHARE, BIG_HEALERS, HEALERS, HEAVY_CC, OWN_AD_SHARE, STYLE_OF, guess_style, name_set
+from item_logic import AD_SHARE, BIG_HEALERS, DAMAGE_ROLE, HEALERS, HEAVY_CC, OWN_AD_SHARE, STYLE_OF, guess_style, name_set
 
 ROLES = ("Top", "Jungle", "Mid", "Bot", "Support")
 CLIENT_ROLES = {"top": "Top", "jungle": "Jungle", "middle": "Mid", "bottom": "Bot", "utility": "Support"}
@@ -225,6 +225,13 @@ PROTECTORS = name_set("Braum Janna Karma Lulu Milio Nami Renata Soraka Taric Yuu
 SOFT_STYLES = {"crit", "onhit", "adcaster", "mage", "enchanter", "lethality"}
 
 
+KNOCK_UPS = name_set("Alistar Azir Blitzcrank Camille Chogath Diana Draven Gragas Janna JarvanIV KSante LeeSin Malphite Maokai Nami Nautilus "
+                     "Ornn Pyke Poppy Rakan RekSai Rell Riven Sion Skarner TahmKench Taliyah Thresh Tristana Vayne Vi Volibear "
+                     "MonkeyKing XinZhao Yone Zac Zyra")
+# Damage on a whole group of enemies. It is best when somebody holds them together.
+WIDE_DAMAGE = name_set("Annie AurelionSol Brand Fiddlesticks Hwei Karthus Katarina Kennen Lillia MissFortune Orianna Rumble Samira Seraphine "
+                       "Syndra Swain Veigar Velkoz Viktor Xerath Yasuo Ziggs Zyra")
+
 LANE_ENOUGH = 30  # A matchup counts from this many real games on.
 CHAMPION_ENOUGH = 50  # A champion's own win rate counts from this many real games on.
 PULL = 30  # Win rates are pulled towards the average by this many games, so a few lucky games count less.
@@ -250,6 +257,28 @@ def careful(games, wins, average=.5):
     return (wins + PULL * average) / (games + PULL)
 
 
+def team_needs(allies, champions):
+    """What a team with these champions is missing, the most important thing first. Nothing before two champions are known."""
+    if len(allies) < 2:
+        return []
+    styles, needs = [style_of(a, champions) for a in allies], []
+    # Supports who heal and tanks do little damage, so they hardly say what kind of damage a team has.
+    weights = [DAMAGE_ROLE.get(s, 1) for s in styles]
+    ad = sum(OWN_AD_SHARE.get(a, AD_SHARE[s]) * w for a, s, w in zip(allies, styles, weights)) / sum(weights)
+    if ad > .66:
+        needs.append("magic damage")
+    elif ad < .34:
+        needs.append("physical damage")
+    if len(allies) >= 3:
+        if "tank" not in styles and styles.count("fighter") < 2:
+            needs.append("a front line")
+        if not any(a in HEAVY_CC | ENGAGE for a in allies):
+            needs.append("crowd control")
+        elif not any(a in ENGAGE for a in allies):
+            needs.append("somebody who starts fights")
+    return needs
+
+
 def rate_pick(key, role, select, champions, lanes=None):
     """Return {"score", "good", "bad", "real"} for one champion. 50 is neutral. "real" is (games, wins) in this role."""
     allies = [a["champion"] for a in select["allies"]]
@@ -273,24 +302,40 @@ def rate_pick(key, role, select, champions, lanes=None):
     def lane_weight(found, base):
         return base + (4 if any(f in lane for f in found) else 0)
 
-    # Your team
-    if len(allies) >= 2:
-        ally_ad = sum(AD_SHARE[s] for s in ally_styles) / len(ally_styles)
-        mine = AD_SHARE[style]
-        if ally_ad > .65 and mine < .4:
-            add(9, "gives your physical team magic damage")
-        elif ally_ad < .35 and mine > .6:
-            add(9, "gives your magic team physical damage")
-        elif len(allies) >= 3 and ally_ad > .8 and mine > .8:
-            add(-7, "makes your team all physical, so armor stops everyone")
-        elif len(allies) >= 3 and ally_ad < .2 and mine < .2:
-            add(-7, "makes your team all magic, so magic resist stops everyone")
-    if len(allies) >= 3:
-        if "tank" not in ally_styles:
-            if style == "tank":
-                add(9, "your team has no tank yet")
-        if not any(a in ENGAGE for a in allies) and key in ENGAGE:
-            add(6, "can start fights, which your team is missing")
+    # Your team: what it is missing, and who works well together.
+    needs, mine, last = team_needs(allies, champions), OWN_AD_SHARE.get(key, AD_SHARE[style]), len(allies) >= 4
+    if "magic damage" in needs:
+        if mine < .4:
+            add(12 if last else 9, "gives your team the magic damage it is missing")
+        elif mine > .8 and len(allies) >= 3:
+            add(-9, "makes your team nearly all physical, so armor stops everyone")
+    if "physical damage" in needs:
+        if mine > .6:
+            add(12 if last else 9, "gives your team the physical damage it is missing")
+        elif mine < .2 and len(allies) >= 3:
+            add(-9, "makes your team nearly all magic, so magic resist stops everyone")
+    if "a front line" in needs:
+        if style == "tank":
+            add(12, "gives your team a front line")
+        elif style == "fighter":
+            add(7, "can stand in front, your team has nobody for that")
+        elif last and role != "Bot":
+            add(-4, "your team still has nobody who can stand in front")
+    if "crowd control" in needs and key in HEAVY_CC | ENGAGE:
+        add(8, "brings the crowd control your team is missing")
+    elif "somebody who starts fights" in needs and key in ENGAGE:
+        add(7, "can start fights, which your team is missing")
+    if key in WIDE_DAMAGE and (starters := [a for a in allies if a in ENGAGE]):
+        add(4 + 2 * min(2, len(starters)), f"your area damage follows up on {named(starters, champions)}")
+    if key in ("yasuo", "yone") and (lifters := [a for a in allies if a in KNOCK_UPS]):
+        add(4 + 2 * min(2, len(lifters)), f"{named(lifters, champions)} can knock enemies up for you")
+    elif key in KNOCK_UPS and "yasuo" in allies:
+        add(5, "your knock-up sets up Yasuo's ultimate")
+    jumpers, pokers = [a for a in allies if a in DIVERS], [a for a in allies if a in LONG_RANGE]
+    if key in DIVERS and len(jumpers) >= 2:
+        add(5, f"jumps in together with {named(jumpers, champions)}")
+    if key in LONG_RANGE and len(pokers) >= 2:
+        add(5, f"wears them down from range together with {named(pokers, champions)}")
     carries = [a for a in allies if a in HYPER]
     helpers = [a for a in allies if a in PROTECTORS]
     if key in PROTECTORS and carries:
@@ -445,11 +490,11 @@ PAGES = {
     "fighter": ("Precision", ["Conqueror", "Triumph", "Legend: Haste", "Last Stand"],
                 "Resolve", ["Bone Plating", "Overgrowth"], ["Adaptive force", "Adaptive force", "Health"]),
     "mage": ("Sorcery", ["Arcane Comet", "Manaflow Band", "Transcendence", "Gathering Storm"],
-             "Inspiration", ["Magical Footwear", "Biscuit Delivery"], ["Adaptive force", "Adaptive force", "Health"]),
+             "Inspiration", ["Magical Footwear", "Biscuit Delivery"], ["Attack speed", "Adaptive force", "Health"]),
     "burst": ("Domination", ["Electrocute", "Sudden Impact", "Sixth Sense", "Ultimate Hunter"],
-              "Sorcery", ["Transcendence", "Scorch"], ["Adaptive force", "Adaptive force", "Health"]),
+              "Sorcery", ["Transcendence", "Scorch"], ["Attack speed", "Adaptive force", "Health"]),
     "battlemage": ("Precision", ["Conqueror", "Triumph", "Legend: Haste", "Last Stand"],
-                   "Sorcery", ["Transcendence", "Gathering Storm"], ["Adaptive force", "Adaptive force", "Health"]),
+                   "Sorcery", ["Transcendence", "Gathering Storm"], ["Attack speed", "Adaptive force", "Health"]),
     "aphit": ("Precision", ["Press the Attack", "Triumph", "Legend: Alacrity", "Cut Down"],
               "Sorcery", ["Transcendence", "Gathering Storm"], ["Attack speed", "Adaptive force", "Health"]),
     "enchanter": ("Sorcery", ["Summon Aery", "Manaflow Band", "Transcendence", "Scorch"],
@@ -464,7 +509,7 @@ PAGES = {
     "hunter tank": ("Domination", ["Hail of Blades", "Taste of Blood", "Sixth Sense", "Ultimate Hunter"],
                     "Resolve", ["Second Wind", "Overgrowth"], ["Ability haste", "Scaling health", "Health"]),
     "first strike": ("Inspiration", ["First Strike", "Magical Footwear", "Biscuit Delivery", "Cosmic Insight"],
-                     "Sorcery", ["Transcendence", "Gathering Storm"], ["Adaptive force", "Adaptive force", "Health"]),
+                     "Sorcery", ["Transcendence", "Gathering Storm"], ["Attack speed", "Adaptive force", "Health"]),
     "first strike attack": ("Inspiration", ["First Strike", "Magical Footwear", "Biscuit Delivery", "Cosmic Insight"],
                             "Domination", ["Sudden Impact", "Treasure Hunter"], ["Adaptive force", "Adaptive force", "Health"]),
     "glacial": ("Inspiration", ["Glacial Augment", "Hextech Flashtraption", "Biscuit Delivery", "Cosmic Insight"],
@@ -479,6 +524,11 @@ PAGES = {
                         "Precision", ["Triumph", "Last Stand"], ["Adaptive force", "Adaptive force", "Health"]),
     "sorcery tank": ("Sorcery", ["Stormraider's Surge", "Manaflow Band", "Transcendence", "Gathering Storm"],
                      "Resolve", ["Bone Plating", "Overgrowth"], ["Adaptive force", "Adaptive force", "Health"]),
+}
+# Champions with a second tree and small stats of their own: {champion: (main tree it belongs to, second tree, runes, small stats, why)}.
+OWN_SECOND = {
+    "viktor": ("Sorcery", "Precision", ["Legend: Haste", "Cut Down"], ["Attack speed", "Adaptive force", "Scaling health"],
+               "Legend: Haste and Cut Down: your abilities come back faster and hurt healthy enemies more"),
 }
 TREES = {"Precision": ("Lethal Tempo", "Press the Attack", "Fleet Footwork", "Conqueror"),
          "Domination": ("Electrocute", "Dark Harvest", "Hail of Blades"),
@@ -533,6 +583,12 @@ def pick_runes(key, role, select, champions):
         counted_as = builds.for_champion(key, role)[0]["role"]
         why.append(f"{main_rune}: usual main rune for {champions[key]['name']}"
                    + (f" as {counted_as}" if counted_as != role else ""))
+    if key in OWN_SECOND and OWN_SECOND[key][0] == tree:
+        _, second, extra, small, reason = OWN_SECOND[key]
+        extra, small = list(extra), list(small)
+        why.append(reason)
+    if small[0] == "Attack speed" and style in ("mage", "battlemage"):
+        why.append("Attack speed as the first small stat: last hits and hits between your abilities get easier")
     if not champions[key].get("mana", True):  # These runes give mana.
         runes = [{"Manaflow Band": "Nimbus Cloak", "Presence of Mind": "Triumph"}.get(r, r) for r in runes]
         extra = [{"Manaflow Band": "Nimbus Cloak", "Presence of Mind": "Triumph"}.get(r, r) for r in extra]

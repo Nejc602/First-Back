@@ -7,12 +7,15 @@ The name comes from the first time you go back to base in a match: the moment wh
 ## What it does
 
 **In champ select**
-- Suggests one of the champions you play, with runes and summoner spells, for the enemies and teammates you have.
+- Suggests one of the champions you play, with runes and summoner spells, for the enemies and teammates you have. It says what your team still needs.
+- Plans your first items. The match begins with the same plan.
 - Shows bans and how you do against your opponent, with real win rates from ranked games.
 
 **In the match**
 - Reads every player's items, level, kills, deaths, assists and CS, and works out how strong everybody is.
 - Shows 2 to 3 items to build next, each with a short reason. The strongest enemies count most.
+- Zhonya's Hourglass and Banshee's Veil only come up when an enemy makes them necessary.
+- Shows the rank of your enemies, how their last games went, and what they are good and bad at. You can turn this off in **My champions**.
 - You decide: pick another item, and the app works with your choice.
 
 **On top of the game**
@@ -22,11 +25,13 @@ The name comes from the first time you go back to base in a match: the moment wh
 - League has to run in Borderless or Windowed (Settings, Video, Window Mode).
 
 **After the match**
+- **Post game** opens by itself: what went well, what hurt most, the moments that mattered and one thing for the next game.
+- **Profile** shows your climb, your champions, roles, records and style.
 - Match history with an AI score from 0 to 100. It looks at 59 numbers in 16 areas: farm, levels and gold against your own opponent, 1v1 kills, team fights, what every death cost, dragons, stolen monsters, towers, vision and more. You are compared with real players who play the same role and the same type of champion: with 4,400 that came with the app, or with your own rank when you have a Riot key.
 - Plus and minus: every kill, death, tower and big monster with what it was worth for your team, and your team's chance to win minute by minute. So you also see who carried the game.
 - What was good, what was bad and what to improve, with the numbers of your own game.
 - A progress report after every 5 games: what got better and what got worse.
-- How to improve: your biggest problems with examples, clear steps and one goal at a time.
+- How to improve: what you already do well, then your game part by part, for your role: the lane, first back, waves, vision, objectives and fights. With the exact moments that cost you the most, steps for the next game, and tips for every champion.
 - A map of where and when you die.
 - Fireworks when you reach a new division or a new rank.
 
@@ -48,7 +53,7 @@ You do not need Python or anything else. When there is a new version, a gold **U
 - It never reads the game's memory and never plays for you. It does not buy items, pick champions or press keys.
 - The overlay is a normal window that Windows keeps above the game. Nothing is put into the game.
 - No alerts for power spikes, enemy ultimates or summoner spells, and it does not tell you where to go.
-- It does not save the names of other players.
+- It does not save the names of other players, and it does not look up anybody who hides the name in the game.
 
 It only uses Riot's official APIs, the data of your own League client, and Data Dragon.
 
@@ -64,6 +69,7 @@ If Smart App Control blocks the installer, or if you want to change the code: in
 
 1. Change the files. For a new version, raise `VERSION` in `updates.py` and write `NEWS`.
 2. Double-click `upload.cmd`. It shows what is different, and puts the folder on GitHub ([installer/upload.py](installer/upload.py)).
+   - To give everybody real games without a key: run `python installer/make_games.py real_games.db` and `python installer/make_averages.py real_games.db` before, with the `real_games.db` of somebody who has read a lot of games. There are no names and no key in it.
 3. GitHub puts everything together and checks it on a clean Windows PC: it is installed, started, updated and removed like a friend would do it ([installer/check.py](installer/check.py)).
 4. When all of that worked and the number is new, that version is sent out, and every First Back offers the update.
 
