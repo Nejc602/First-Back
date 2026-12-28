@@ -4,6 +4,9 @@ It is a normal window of this app that Windows keeps above the game. Nothing is 
 key or click is ever sent to it. The window never takes the keyboard away from the game, and it is only there while you look at the
 game: when you go to another window, it goes away, and it comes back with the game. The key is also only taken during that time,
 so Ctrl+X still cuts text everywhere else.
+
+Games can keep Windows from telling others about a key. So during that time the app also looks by itself whether exactly your key is
+down. It looks at no other key.
 """
 
 import queue
@@ -113,6 +116,7 @@ class Screen:
                 ("SetWindowPos", wintypes.BOOL, handle, handle, *[ctypes.c_int] * 4, wintypes.UINT),
                 ("RegisterHotKey", wintypes.BOOL, handle, ctypes.c_int, wintypes.UINT, wintypes.UINT),
                 ("UnregisterHotKey", wintypes.BOOL, handle, ctypes.c_int),
+                ("GetAsyncKeyState", ctypes.c_short, ctypes.c_int),
                 ("PeekMessageW", wintypes.BOOL, ctypes.POINTER(wintypes.MSG), handle, *[wintypes.UINT] * 3)):
             call = getattr(self.user, name)
             call.restype, call.argtypes = answer, needs
@@ -163,12 +167,17 @@ class Screen:
         return True
 
 
+HELD = {2: 0x11, 1: 0x12, 4: 0x10}  # Ctrl, Alt and Shift as keys.
+LOOK_EVERY, ONE_PRESS = .015, .25  # Seconds. What comes sooner after a press is the same press, told in the other way.
+
+
 class Keys:
-    """Waits for the key in the background. Windows tells it to this thread, so it is not lost while the window draws."""
+    """Waits for the key in the background, in two ways: Windows tells it to this thread, and the thread looks whether it is down."""
 
     def __init__(self, screen):
         self.screen, self.wanted, self.has, self.failed = screen, None, None, None
         self.pressed, self.change, self.stop = queue.Queue(), threading.Event(), False
+        self.down, self.last, self.seen = True, 0, None  # seen: when the key was pressed the last time.
         threading.Thread(target=self.work, daemon=True).start()
 
     def want(self, key):
@@ -176,6 +185,20 @@ class Keys:
         if key != self.wanted:
             self.wanted = key
             self.change.set()
+
+    def is_down(self, key):
+        """True while exactly this key is held, with its Ctrl, Alt or Shift and without the others."""
+        held, number = numbers(key)
+        state = self.screen.user.GetAsyncKeyState
+        # The last bit says that it was pressed since the last look, so a very short press is not missed.
+        return bool(state(number) & 0x8001) and all(bool(state(code) & 0x8000) == bool(held & part) for part, code in HELD.items())
+
+    def hit(self):
+        now = time.monotonic()
+        if now - self.last > ONE_PRESS:
+            self.seen = time.time()
+            self.pressed.put(self.has)
+        self.last = now
 
     def work(self):
         user, message = self.screen.user, self.screen.message()
@@ -187,10 +210,15 @@ class Keys:
                 if wanted:
                     held, key = numbers(wanted)
                     self.failed = None if user.RegisterHotKey(None, 1, held | 0x4000, key) else wanted  # Once, also when it is held down.
-                self.has = wanted
+                self.has, self.down = wanted, True  # A key that is down already does not count.
             while user.PeekMessageW(message, None, 0x312, 0x312, 1):
-                self.pressed.put(self.has)
-            self.change.wait(.03 if self.has else None)
+                self.hit()
+            if self.has:
+                down = self.is_down(self.has)
+                if down and not self.down:
+                    self.hit()
+                self.down = down
+            self.change.wait(LOOK_EVERY if self.has else None)
             self.change.clear()
         if self.has:
             user.UnregisterHotKey(None, 1)
@@ -282,7 +310,10 @@ class Overlay:
             self.page.choosing = self.page.changing = False  # The next time it starts with what to build.
 
     def start_example(self):
-        """Show the overlay now, with the sample match when you are not playing."""
+        """Show the overlay now, with the sample match when you are not playing. In a match it opens as soon as you are in the game."""
+        if self.app.phase == "match":
+            self.open = True
+            return self.app.refresh()
         if not self.app.game:
             self.own_sample = True
             self.app.toggle_sample()
@@ -313,7 +344,8 @@ class Overlay:
         if self.full:
             return "League has the whole screen for itself, so you may not see the overlay. Choose Borderless in League's video settings.", "gold"
         if self.app.phase == "match":
-            return f"Your match is running. Press {key} in the game.", "win"
+            seen = f" The key was pressed at {time.strftime('%H:%M:%S', time.localtime(self.keys.seen))}." if self.keys.seen else ""
+            return ("The overlay is open in the game." if self.open else f"Your match is running. Press {key} in the game.") + seen, "win"
         return f"Ready. Press {key} when your match has started.", "win"
 
     # ----- The window -----

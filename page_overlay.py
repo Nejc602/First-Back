@@ -94,7 +94,7 @@ class OverlayPage:
             if over.example:
                 b.button(x, y, "Close the example", over.end_example, "gold", "close")
             else:
-                b.button(x, y, "Show me the overlay", over.start_example, "gold", "overlay")
+                b.button(x, y, "Open it in my match" if self.app.phase == "match" else "Show me the overlay", over.start_example, "gold", "overlay")
             y += 36 + 26
 
         y = self.row(b, x, y, wide, "Overlay", "During a match, on top of the game.")
