@@ -4,6 +4,7 @@ import time
 
 import ai_score
 import match_history
+import profiles
 from ai_score import who_carried
 from champ_select import ROLES
 from look import COLORS, mix
@@ -29,7 +30,8 @@ class ProfilePage:
 
     def refresh(self):
         app = self.app
-        self.board.show((app.version, app.use_sample, len(app.champions), app.rank, app.my_name, len(app.settings["goals_done"])))
+        self.board.show((app.version, app.use_sample, len(app.champions), app.rank, app.my_name, len(app.settings["goals_done"]),
+                         profiles.active, app.signed, repr(profiles.known)))
 
     def escape(self):
         pass
@@ -42,7 +44,8 @@ class ProfilePage:
         if missing:
             return missing
         if not games:
-            return b.nothing("profile", "No games yet", "Open League. Your profile is made from your finished games.", ("Show me a sample", app.toggle_sample))
+            end = b.nothing("profile", "No games yet", "Open League. Your profile is made from your finished games.", ("Show me a sample", app.toggle_sample))
+            return self.accounts(b, b.column()[0], end + 10, b.column()[1]) + MARGIN
         x, wide = b.column()
         y = self.head(b, x, wide, games) + 18
         half = round(wide * .56)
@@ -50,7 +53,29 @@ class ProfilePage:
         y = max(a, c) + 16
         y = self.champions(b, x, y, wide, games) + 16
         a, c = self.roles(b, x, y, half - 8, games), self.records(b, x + half + 8, y, wide - half - 8, games)
-        return max(a, c) + MARGIN
+        return self.accounts(b, x, max(a, c) + 16, wide) + MARGIN
+
+    def accounts(self, b, x, y, wide):
+        """Every League account on this PC has its own profile. A click opens one."""
+        if self.app.use_sample or not profiles.known:
+            return y
+        b.put(x, y + 20, "Your accounts", "head")
+        y = b.write(x, y + 32, "Each one has its own games, rank, goal and champions. When you sign in to League with another account, its profile opens "
+                    "by itself.", "small", "quiet", wide) + 12
+        some = sorted(profiles.known, key=lambda n: (n != profiles.active, -profiles.known[n]["used"]))[:9]
+        space = (wide - 28) / 3
+        for n, number in enumerate(some):
+            left, top, on, about = x + (space + 14) * (n % 3), y + 92 * (n // 3), number == profiles.active, profiles.summary(number)
+            b.button_card(left, top, space, 80, f"Profile {number}", None if on else lambda i=number: self.app.see_profile(i), 12,
+                          "raised" if on else "panel", "gold" if on else None, tip="This profile is open." if on else "Open this profile.")
+            if about["main"]:
+                b.champion(left + 16, top + 16, about["main"], 48)
+            b.put(left + 78, top + 28, profiles.known[number]["name"], "strong", "text", width=space - 92)
+            b.put(left + 78, top + 47, about["rank"] or "No rank seen yet", "small", "quiet", width=space - 92)
+            words = f"{count(about['games'], 'game')}, {about['wins']} won" if about["games"] else "No games yet"
+            b.put(left + 78, top + 65, words + (". Signed in now" if number == self.app.signed else ""), "small",
+                  "win" if number == self.app.signed else "dim", width=space - 92)
+        return y + 92 * ((len(some) - 1) // 3 + 1) - 12
 
     def head(self, b, x, wide, games):
         """Your name, your rank and the big numbers."""
@@ -59,7 +84,7 @@ class ProfilePage:
         b.picture(b.width - ART, 0, "art", main, ART, high=240)
         b.champion(x + 2, 30, main, 92, ring=COLORS["gold"])
         rank = app.rank if not app.use_sample else ("Ranked Solo", "Gold II", 48)
-        # The name comes from the open client and is not saved anywhere.
+        # Only your own name is saved, on this PC, so you can tell your accounts apart.
         b.put(x + 118, 66, "Your profile" if app.use_sample or not app.my_name else app.my_name, "hero", width=wide - 420)
         if rank:
             mode, name, points = rank

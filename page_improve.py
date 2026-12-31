@@ -219,7 +219,7 @@ class ImprovePage:
                                  "The app reads them now, one after the other.")
         if state == "stopped" and not real_games.load_key():
             state = "none"
-        words = {"none": "To choose a rank you need your own free Riot key. The Builds page shows you how to get it.",
+        words = {"none": "There are not enough games of this rank for everybody yet. With your own free Riot key the app reads them.",
                  "reading": f"{now} The comparison appears here by itself at {need} games and gets more exact until "
                             f"{real_games.STANDARD_GAMES}.",
                  "match": "The app never reads while you play. It goes on after your match.",

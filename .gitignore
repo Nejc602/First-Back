@@ -5,7 +5,8 @@
 /rank_history.json*
 /progress.json*
 /real_games.db*
-shared_games.db*
+/shared_games.db*
+/profiles/
 /games/
 /error_log*
 .env

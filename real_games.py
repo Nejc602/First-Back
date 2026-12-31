@@ -16,7 +16,6 @@ your own games.
 
 import gzip
 import json
-import os
 import random
 import re
 import sqlite3
@@ -36,7 +35,7 @@ import match_history
 FOLDER = Path(__file__).resolve().parent
 KEY_FILE = FOLDER / "riot_key.txt"
 DATA_FILE = FOLDER / "real_games.db"
-SHARED_FILE = FOLDER / "shared_games.db"  # The games that came with the app, see installer/make_games.py.
+SHARED_FILE = FOLDER / "shared_games.db"  # The games that everybody gets, see shared.py.
 DATA_VERSION = 4
 ADDRESS = "https://{}.api.riotgames.com"
 
@@ -182,35 +181,12 @@ SHARED_TABLES = ("games", "builds", "lanes", "players")
 SHARED_OVERLAP = .5  # When you have read so many of the shared games yourself, they are yours already, and yours count alone.
 
 
-def unpack_shared():
-    """Put the games that came with the app into shared_games.db. Only when there are new ones. Your own games are never changed."""
-    try:
-        import shared_games
-    except ImportError:
-        return False  # This version of the app came without any.
-    if SHARED_FILE.exists():
-        with closing(sqlite3.connect(SHARED_FILE, timeout=15)) as db:
-            if db.execute("PRAGMA user_version").fetchone()[0] == shared_games.NUMBER:
-                return False
-    new = SHARED_FILE.with_name(SHARED_FILE.name + ".new")
-    new.unlink(missing_ok=True)
-    with closing(sqlite3.connect(new)) as db, db:
-        for table in TABLES:
-            db.execute(table)
-        for table, (columns, rows) in shared_games.load().items():
-            if table in SHARED_TABLES:
-                db.executemany(f"INSERT INTO {table} ({', '.join(columns)}) VALUES ({', '.join('?' * len(columns))})", rows)
-        db.execute(f"PRAGMA user_version = {int(shared_games.NUMBER)}")
-    os.replace(new, SHARED_FILE)
-    return True
-
-
 def have_games():
     return DATA_FILE.exists() or SHARED_FILE.exists()
 
 
 def reading():
-    """All saved games to read from: your own and the ones that came with the app, as if they were in one file."""
+    """All saved games to read from: your own and the ones that everybody gets, as if they were in one file."""
     db = database()
     if SHARED_FILE.exists():
         try:
@@ -569,6 +545,17 @@ class Reader(threading.Thread):
         self.closed.set()
         self.reading.set()
 
+    def count_again(self):
+        """New games arrived from outside."""
+        self.games, self.standard = count_games(self.patch), standard_games(self.patch)
+        self.with_players = sum(standard_games(self.patch, "1").values())
+
+    def other_account(self):
+        """You use another League account now, so other games are your own."""
+        self.own_waiting.clear()
+        self.own_seen.clear()
+        self.own_left, self.own_time = 0, 0
+
     def look_again(self):
         """A match just ended. Riot needs a moment until it lists the game."""
         self.own_time = time.time() + 60
@@ -585,11 +572,9 @@ class Reader(threading.Thread):
 
     def run(self):
         try:
-            unpack_shared()
             if have_games():
                 forget_old(self.patch)
-                self.games, self.standard = count_games(self.patch), standard_games(self.patch)
-                self.with_players = sum(standard_games(self.patch, "1").values())
+                self.count_again()
         except sqlite3.Error as error:
             self.note = f"Could not open the saved games - {error}"
         while True:

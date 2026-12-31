@@ -21,12 +21,14 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-VERSION = "1.1"
+VERSION = "1.2"
 NEWS = (
-    "Fireworks when you reach a new division or a new rank. You can see them in My champions, under Settings.",
-    "The AI score compares you with 4,400 real Platinum and Emerald players, also when you have no Riot key.",
-    "How to improve shows your numbers next to theirs, also without a key.",
-    "The chance to win fits today's games better, above all after minute 20. It was checked with 942 games of patch 26.24.",
+    "Everybody gets fresh real games by themselves, without a key: builds, win rates, matchups and players of most ranks to compare with.",
+    "Every League account has its own profile. It changes by itself when you sign in with another one.",
+    "How to improve is new: your game part by part, with the moments that cost you the most and what to do.",
+    "Post game opens after every match, and Profile shows your climb, champions and records.",
+    "Ranks of your enemies, and what they are good and bad at.",
+    "An overlay on top of the game, with Ctrl+X.",
 )
 
 PAGE = "https://github.com/Nejc602/First-Back/releases"
@@ -82,6 +84,8 @@ def try_out(new, version):
     for name in COPIES:
         if (FOLDER / name).exists():
             shutil.copy2(FOLDER / name, new / name)
+    if (FOLDER / "profiles").is_dir():
+        shutil.copytree(FOLDER / "profiles", new / "profiles", ignore=shutil.ignore_patterns("games", "before"), dirs_exist_ok=True)
     quiet = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}
     done = subprocess.run([sys.executable, *CLEAN, str(new / "first_back.py"), "--try", str(FOLDER)], cwd=new, timeout=TRY_SECONDS,
                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, **quiet)

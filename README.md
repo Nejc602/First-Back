@@ -26,8 +26,8 @@ The name comes from the first time you go back to base in a match: the moment wh
 
 **After the match**
 - **Post game** opens by itself: what went well, what hurt most, the moments that mattered and one thing for the next game.
-- **Profile** shows your climb, your champions, roles, records and style.
-- Match history with an AI score from 0 to 100. It looks at 59 numbers in 16 areas: farm, levels and gold against your own opponent, 1v1 kills, team fights, what every death cost, dragons, stolen monsters, towers, vision and more. You are compared with real players who play the same role and the same type of champion: with 4,400 that came with the app, or with your own rank when you have a Riot key.
+- **Profile** shows your climb, your champions, roles, records and style. Every League account has its own profile, with its own games, rank, goal and champions. It opens by itself when you sign in.
+- Match history with an AI score from 0 to 100. It looks at 59 numbers in 16 areas: farm, levels and gold against your own opponent, 1v1 kills, team fights, what every death cost, dragons, stolen monsters, towers, vision and more. You are compared with real players who play the same role and the same type of champion: with your own rank as soon as enough of its games are there, and until then with 4,400 players that came with the app.
 - Plus and minus: every kill, death, tower and big monster with what it was worth for your team, and your team's chance to win minute by minute. So you also see who carried the game.
 - What was good, what was bad and what to improve, with the numbers of your own game.
 - A progress report after every 5 games: what got better and what got worse.
@@ -44,7 +44,9 @@ The name comes from the first time you go back to base in a match: the moment wh
 
 You do not need Python or anything else. When there is a new version, a gold **Update** button appears in the menu. Click it, and First Back starts again with the new version. Your games and settings stay.
 
-**Optional: learn from real ranked games.** The app can read ranked games from Riot to compare you with real players and to see what they build. For this you need your own free key from [developer.riotgames.com](https://developer.riotgames.com). Paste it on the **Builds** page. It is saved only on your PC, in `riot_key.txt`. Never share that file.
+**Real ranked games come by themselves.** The app looks every hour for new real games on this page and downloads them: what people build, win rates, matchups, and players to compare with. Nobody needs a key for that.
+
+**Optional: read games yourself.** For this you need your own free key from [developer.riotgames.com](https://developer.riotgames.com). Paste it on the **Builds** page. It is saved only on your PC, in `riot_key.txt`. Never share that file.
 
 **Something does not work?** Click **Copy a problem report** at the bottom of **My champions** and send it to the person who gave you the app. There are no names and no key in it.
 
@@ -59,7 +61,7 @@ It only uses Riot's official APIs, the data of your own League client, and Data 
 
 ## Your files
 
-Your games, your settings and your key stay on your PC, in the folder of the app (`%LOCALAPPDATA%\Programs\First Back\app` when you used the installer). The `.gitignore` keeps them out of this repository. What Riot told about your own games is kept in the folder `games`, about 40 KB for each one, without the names of other players. So a new version of the app can score them again without reading them again.
+Your games, your settings and your key stay on your PC, in the folder of the app (`%LOCALAPPDATA%\Programs\First Back\app` when you used the installer). The `.gitignore` keeps them out of this repository. What Riot told about your own games is kept in the folder `profiles`, one folder for each account, about 40 KB for each one, without the names of other players. So a new version of the app can score them again without reading them again.
 
 ## Without the installer
 
@@ -69,7 +71,7 @@ If Smart App Control blocks the installer, or if you want to change the code: in
 
 1. Change the files. For a new version, raise `VERSION` in `updates.py` and write `NEWS`.
 2. Double-click `upload.cmd`. It shows what is different, and puts the folder on GitHub ([installer/upload.py](installer/upload.py)).
-   - To give everybody real games without a key: run `python installer/make_games.py real_games.db` and `python installer/make_averages.py real_games.db` before, with the `real_games.db` of somebody who has read a lot of games. There are no names and no key in it.
+   - When this PC has read clearly more real games than GitHub has, it asks whether everybody should get them ([installer/make_games.py](installer/make_games.py)). They go into the folder `data`, and every First Back downloads them within an hour, also without a new version. There are no names and no key in them.
 3. GitHub puts everything together and checks it on a clean Windows PC: it is installed, started, updated and removed like a friend would do it ([installer/check.py](installer/check.py)).
 4. When all of that worked and the number is new, that version is sent out, and every First Back offers the update.
 

@@ -43,9 +43,11 @@ import match_coach
 import match_history
 import overlay
 import pictures
+import profiles
 import progress
 import real_games
 import scout
+import shared
 import updates
 from death_map import DeathMapPage
 from look import COLORS
@@ -166,16 +168,29 @@ def load_settings():
                 "overlay": overlay.usual()}
     try:
         saved = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
-        for role in champ_select.ROLES:
-            settings["mains"][role] = [str(c) for c in saved.get("mains", {}).get(role, [])]
         settings["league_folder"] = saved.get("league_folder")
         settings["read_games"], settings["version"] = bool(saved.get("read_games")), saved.get("version")
         settings["scout"] = saved.get("scout") is not False
         settings["overlay"] = overlay.read(saved.get("overlay"))
-        settings["celebrated"] = {mode: str(name) for mode, name in (saved.get("celebrated") or {}).items()}
-        for key, allowed in (("server", real_games.SERVERS), ("learn", real_games.RANKS), ("compare", real_games.ALL_RANKS)):
+        for key, allowed in (("server", real_games.SERVERS), ("learn", real_games.RANKS)):
             if saved.get(key) in allowed:
                 settings[key] = saved[key]
+        settings.update(read_choices(saved))
+    except (OSError, ValueError, AttributeError, TypeError):
+        pass
+    if profiles.active:
+        settings.update(read_choices(profiles.choices()))
+    return settings
+
+
+def read_choices(saved):
+    """What every account has for itself: its champions, goal and rank. Whatever is missing or broken is as in the beginning."""
+    settings = {"mains": {role: [] for role in champ_select.ROLES}, "goal": None, "goals_done": [], "compare": None, "celebrated": {}}
+    try:
+        for role in champ_select.ROLES:
+            settings["mains"][role] = [str(c) for c in saved.get("mains", {}).get(role, [])]
+        settings["compare"] = saved.get("compare") if saved.get("compare") in real_games.ALL_RANKS else None
+        settings["celebrated"] = {mode: str(name) for mode, name in (saved.get("celebrated") or {}).items()}
         goals = [g for g in [saved.get("goal"), *(saved.get("goals_done") or [])]
                  if g and g.get("topic") in match_coach.NAMES and {"limit", "set"} <= set(g)]
         settings["goal"] = goals[0] if goals and goals[0] is saved.get("goal") else None
@@ -304,7 +319,11 @@ class App:
         root.minsize(min(1200, wide), min(740, room))
         look.dress(root)
 
+        profiles.begin()
         self.settings = load_settings()
+        # The account that is signed in to League, the profile you want to see instead, and a switch that the background waits for.
+        self.signed, self.wanted, self.follow, self.switches, self.was_open = None, None, False, queue.Queue(), False
+        self.asked_for = None  # The profile whose games are asked for.
         self.league_folder = self.settings["league_folder"]
         self.info, self.champions = None, {}
         self.game, self.select, self.client, self.problem, self.phase = None, None, "closed", None, None
@@ -326,7 +345,8 @@ class App:
         self.plan_data, self.goal_message = None, (None, "")
         self.progress, self.report_cache = progress.load(), {}
         self.reader, self.real_cache = None, {}
-        self.plan, self.same_cache, self.my_name = None, {}, None
+        self.plan, self.same_cache, self.my_name = None, {}, profiles.name(profiles.active)
+        self.shared, self.shared_seen = shared.Shared(lambda: self.in_match, write_error), 0
         self.scout = scout.Scout(lambda: champ_select.client_login(self.league_folder), write_error)
         self.updates, self.update_seen = updates.Updates(write_error), (None, "")
         self.updated = self.settings["version"] not in (None, updates.VERSION)  # Then the menu says what is new.
@@ -503,12 +523,19 @@ class App:
 
     def show_results(self):
         latest = None
+        while not self.switches.empty():
+            self.switch_profile(*self.switches.get())
+        if self.shared.count != self.shared_seen:
+            self.new_shared_games()
         while not self.results.empty():
             latest = self.results.get()
         if latest and latest["sample"] == self.use_sample:
             self.draw(latest)
         while not self.history_results.empty():
-            self.games, self.history_note = self.history_results.get()
+            owner, games, note = self.history_results.get()
+            if owner != profiles.active:
+                continue  # From the profile that was open before.
+            self.games, self.history_note = games, note
             self.rank = match_history.my_rank()
             self.look_for_promotion()
             if progress.update(self.progress, self.games):
@@ -536,6 +563,9 @@ class App:
                 self.start_reading(real_games.load_key())  # It was running when the app was closed.
         self.game, self.select, self.client, self.problem = result["game"], result["select"], result["client"], result["error"]
         self.moment = result["moment"]
+        was_open, self.was_open = self.was_open, self.client != "closed"
+        if self.was_open and not was_open:
+            self.history_wake.set()  # League was just opened, maybe with another account.
         phase = "sample" if result["sample"] else "match" if self.game else "select" if self.select else "waiting"
         if phase != self.phase:
             if self.phase == "match":
@@ -546,6 +576,9 @@ class App:
                     self.pages["post"].show(None)
                     self.go("post")
             self.phase = phase
+            if phase in ("select", "match"):
+                self.follow = True  # You play now, so the profile of this account opens.
+                self.history_wake.set()
             if self.show and phase in ("select", "match"):
                 self.show.close()  # Now you need the page below.
             if phase == "match":
@@ -619,6 +652,7 @@ class App:
         self.wake.set()
         self.history_wake.set()
         self.updates.stop.set()
+        self.shared.stop.set()
         if self.reader:
             self.reader.close()
         if self.show:
@@ -634,6 +668,7 @@ class App:
         """Returns the problem in words, or None."""
         try:
             SETTINGS_FILE.write_text(json.dumps(self.settings, indent=2), encoding="utf-8")
+            profiles.save_choices(self.settings)
             return None
         except OSError as error:
             return f"Could not save your choices: {error}"
@@ -644,6 +679,61 @@ class App:
             self.settings["league_folder"] = self.league_folder = folder
             self.save_settings()
             self.refresh()
+
+    # ----- The profiles, one for every account -----
+
+    def see_profile(self, number):
+        """Open another profile. It is only to look at, until you play with that account."""
+        self.wanted = number
+        self.history_wake.set()
+
+    def switch_profile(self, account, listed, done):
+        """The background asks for this and waits. account: a new sign-in, or only the number of a profile."""
+        try:
+            self.save_settings()
+            if isinstance(account, dict):
+                profiles.sign_in(account, listed, self.settings)
+            else:
+                profiles.use(account)
+            self.load_profile()
+        except OSError as error:
+            write_error(type(error), error, error.__traceback__)
+        finally:
+            done.set()
+
+    def load_profile(self):
+        self.settings.update(read_choices(profiles.choices()))
+        self.games, self.progress, self.report_cache = match_history.load_games(), progress.load(), {}
+        self.rank, self.my_rank = match_history.my_rank(), real_games.rank_of(match_history.my_tier())
+        self.my_name = profiles.name(profiles.active)
+        self.compared, self.standard_key, self.shown_key, self.averages = 0, "new", None, {}
+        self.promoted, self.ids_before, self.goal_message = {}, None, (None, "")
+        self.steals, self.last_steals = [], (0, [])
+        while not self.own_found.empty():
+            self.own_found.get()
+        if self.reader:
+            self.reader.other_account()
+        if self.show:
+            self.show.close()
+        self.pages["history"].open, self.pages["progress"].chosen = None, None
+        self.pages["post"].show(None)
+        self.version += 1
+        self.look_for_promotion()
+        self.use_games()
+        self.refresh()
+
+    def new_shared_games(self):
+        """Fresh games for everybody arrived. Everything that is worked out from real games is looked up again."""
+        self.shared_seen = self.shared.count
+        self.real_cache, self.lane_cache, self.same_cache, self.averages = {}, {}, {}, {}
+        self.ranks_read, self.played_cache, self.compared = (0, {}), None, 0
+        if self.reader:
+            try:
+                self.reader.count_again()
+            except real_games.sqlite3.Error as error:
+                write_error(type(error), error, error.__traceback__)
+        self.history_wake.set()
+        self.refresh()
 
     # ----- Your finished games -----
 
@@ -751,21 +841,51 @@ class App:
 
     def history_worker(self):
         """Keeps your finished games up to date in the background, but never during a match."""
-        games = [dict(g) for g in self.games]  # This part of the app owns the games. The window gets copies.
+        games, owner = [dict(g) for g in self.games], profiles.active  # This part of the app owns the games. The window gets copies.
         if games:
             kept_games.forget(g["id"] for g in games)
         while not self.stop.is_set():
             just_ended = time.time() - self.match_end < AFTER_MATCH[0]
             self.history_wake.wait(AFTER_MATCH[1] if just_ended else HISTORY_SECONDS)
             self.history_wake.clear()
-            if self.stop.is_set() or not self.info or not self.info["champions"] or self.in_match:
+            if self.stop.is_set():
+                continue
+            self.find_profile()
+            if owner != profiles.active:
+                games, owner = [dict(g) for g in self.games], profiles.active
+            if not self.info or not self.info["champions"] or self.in_match:
                 continue
             try:
                 games, note = self.refresh_games(games)
             except Exception as error:  # Show the problem instead of silently stopping.
                 write_error(type(error), error, error.__traceback__)
                 note = f"Could not load your games - {type(error).__name__}: {error}"
-            self.history_results.put(([dict(g) for g in games], note))
+            self.history_results.put((owner, [dict(g) for g in games], note))
+
+    def find_profile(self):
+        """Open the profile of the account that is signed in, or the one you clicked. The window does it, and this waits for it."""
+        account, want = self.account(), None
+        if account and (account["id"] != self.signed or self.follow):
+            if account["id"] == profiles.active:
+                self.signed, self.follow = account["id"], False
+            else:
+                try:
+                    login = champ_select.client_login(self.league_folder)
+                    shown = ((champ_select.client_get(login, match_history.LIST_PATH, 10) or {}).get("games") or {}).get("games") or []
+                    want = account, [(g["gameId"], g["gameCreation"]) for g in shown if g.get("gameId") and g.get("gameCreation")]
+                except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                    return  # Without the list nobody knows whose the old games are. It is tried again soon.
+        elif self.wanted in profiles.known and self.wanted != profiles.active and not self.in_match:
+            want = self.wanted, []
+        self.wanted = None
+        if want:
+            done = threading.Event()
+            self.switches.put((*want, done))
+            while not done.wait(.2):
+                if self.stop.is_set():
+                    return
+            if isinstance(want[0], dict):
+                self.signed, self.follow = want[0]["id"], False
 
     def refresh_games(self, games):
         """Add new games from Riot and from the League client, and keep LP and scores right. Returns (games, note)."""
@@ -774,8 +894,10 @@ class App:
             found.append(self.own_found.get())
         if found:
             games, changed = match_history.merge(games, found), True
-        login = champ_select.client_login(self.league_folder)
-        if login:
+        login, account = champ_select.client_login(self.league_folder), self.account()
+        if login and account and account["id"] != profiles.active:
+            login = None  # You look at another profile. The games of this account do not belong here.
+        if login and account:
             def ask(path):
                 return champ_select.client_get(login, path, 10)
             try:
@@ -785,8 +907,6 @@ class App:
             except (OSError, ValueError) as error:  # The client is starting or closing. It is tried again in a minute.
                 problem = f"{type(error).__name__}: {error}"
             self.my_rank = real_games.rank_of(match_history.my_tier())
-            who = self.who_am_i()
-            self.my_name = who[0] if who else self.my_name  # Only for the page Profile. It is not saved.
         changed = self.add_steals(games) or changed
         if self.compare_with_players(games) or changed:
             for game in games:
@@ -798,7 +918,9 @@ class App:
             note = f"Could not read some games - {problem}"
         elif login or games:
             note = f"{len(games)} games saved.  {rank}"
-            if not login:
+            if not login and account:
+                note += "  You are signed in to League with another account."
+            elif not login:
                 note += "  League is closed."
             elif rank and not any(g.get("lp") for g in games):
                 note += "  LP is counted from your next ranked game on."
@@ -894,13 +1016,27 @@ class App:
 
     # ----- Your own games from Riot. These run in the reader's thread. -----
 
+    def account(self):
+        """The account that is signed in to League: {"id", "name", "tag"}, or None."""
+        login = champ_select.client_login(self.league_folder)
+        try:
+            me = champ_select.client_get(login, "/lol-summoner/v1/current-summoner") if login else None
+            if not me or not me["puuid"] or not me["gameName"]:
+                return None
+            return {"id": profiles.number_of(me["puuid"]), "name": me["gameName"], "tag": me["tagLine"]}
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+
     def who_am_i(self):
-        """Your name, tag and region from the open League client. Only used to ask Riot for your games, never saved."""
+        """Your name, tag and region from the open League client, to ask Riot for your games. None when another profile is open."""
         login = champ_select.client_login(self.league_folder)
         if not login:
             return None
         try:
             me = champ_select.client_get(login, "/lol-summoner/v1/current-summoner")
+            if profiles.number_of(me["puuid"]) != profiles.active:
+                return None
+            self.asked_for = profiles.active
             region = champ_select.client_get(login, "/riotclient/region-locale")["region"]
             return (me["gameName"], me["tagLine"], region) if me.get("gameName") and me.get("tagLine") else None
         except (OSError, ValueError, KeyError, TypeError):
@@ -913,6 +1049,8 @@ class App:
 
     def own_game_found(self, match, timeline, my_id, left):
         info = (match or {}).get("info") or {}
+        if self.asked_for != profiles.active:
+            return  # The profile was changed while Riot answered.
         if (timeline and info.get("queueId") in match_history.QUEUES and info.get("gameDuration", 0) >= 300
                 and len(info.get("participants") or []) == 10):
             try:
@@ -1131,6 +1269,7 @@ def main():
                      f"Install it again, your games stay: {updates.PAGE}/latest")
         sys.exit(1)
     app.updates.begin()
+    app.shared.begin()
     window.mainloop()
     if log:
         log.close()

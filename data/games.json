@@ -1,0 +1,15 @@
+{
+ "number": 1798737745,
+ "patch": "16.24",
+ "games": 17982,
+ "players": {
+  "Silver": 1670,
+  "Gold": 3000,
+  "Platinum": 3000,
+  "Emerald": 3000,
+  "Diamond": 3000,
+  "Master and higher": 3000
+ },
+ "size": 4543140,
+ "sha256": "4f2bbdddf20ce6fde703f11c1bab5b51bf9a5085cfd6d61adbbee593d6c1fc36"
+}
