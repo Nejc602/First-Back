@@ -115,7 +115,8 @@ def rank_change(games):
 def study(games):
     """The averages of these games, as they are and as points from 0 to 100."""
     numbers = [my_numbers(g) for g in games]
-    points = [ai_score.group_of(g["role"], g["champion"]).points(found, g["champion"]) for g, found in zip(games, numbers)]
+    points = [ai_score.group_of(g["role"], g["champion"]).points(found, g["champion"], (g.get("rival") or {}).get("champion"))
+              for g, found in zip(games, numbers)]
     return ({part: mean(n.get(part) for n in numbers) for part in {p for n in numbers for p in n}},
             {part: 100 * mean(p.get(part) for p in points) for part in {q for p in points for q in p}})
 

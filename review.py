@@ -76,7 +76,7 @@ WORDS = {
     "kill_work": ("{you} of all damage in your team's kills was yours.", "Only {you} of the damage in your team's kills was yours."),
     "shutdown": ("You took {you} shutdown gold.", None), "special": ("You had {you} multikills or kills against more enemies.", None),
     "deaths": ("You died only {times}.", "You died {times} in {minutes} minutes."),
-    "caught": ("Only {you} of your deaths were outside of team fights.", "{you} of your {deaths} deaths were outside of team fights: you were caught or lost a duel."),
+    "caught": ("You were rarely caught alone. Deaths outside of team fights: {you}.", "{you} of your {deaths} deaths were outside of team fights: you were caught or lost a duel."),
     "costly": (None, "After {you} of your {deaths} deaths the enemy took a tower or a big monster while you were dead."),
     "dead_time": ("You were dead for only {you} of the game.", "You were dead for {you} of the game."),
     "given": (None, "The enemy got {you} gold for killing you."),
@@ -251,7 +251,7 @@ def review(game, champions):
     me = my_row(game)
     mine.update({part: me[part] for part in ("plus", "minus") if me.get(part) is not None})
     minutes = max(1, (game.get("seconds") or game["minutes"] * 60) / 60)
-    points = group.points(mine, game["champion"])
+    points = group.points(mine, game["champion"], (game.get("rival") or {}).get("champion"))
     if game.get("only_front"):
         points.update({part: points[part] ** ai_score.FRONT_EASE for part in ai_score.FRONT_DEATHS if part in points})
     rival = champions.get(game["rival"]["champion"], {}).get("name", "your opponent") if game["rival"] else None

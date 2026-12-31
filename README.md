@@ -27,7 +27,7 @@ The name comes from the first time you go back to base in a match: the moment wh
 **After the match**
 - **Post game** opens by itself: what went well, what hurt most, the moments that mattered and one thing for the next game.
 - **Profile** shows your climb, your champions, roles, records and style. Every League account has its own profile, with its own games, rank, goal and champions. It opens by itself when you sign in.
-- Match history with an AI score from 0 to 100. It looks at 59 numbers in 16 areas: farm, levels and gold against your own opponent, 1v1 kills, team fights, what every death cost, dragons, stolen monsters, towers, vision and more. You are compared with real players who play the same role and the same type of champion: with your own rank as soon as enough of its games are there, and until then with 4,400 players that came with the app.
+- Match history with an AI score from 0 to 100. It looks at 59 numbers in 16 areas: farm, levels and gold against your own opponent, 1v1 kills, team fights, what every death cost, dragons, stolen monsters, towers, vision and more. You are compared with real players who play the same role and the same type of champion: with your own rank as soon as enough of its games are there, and until then with 20,000 players that came with the app. Your champion, your opponent and the length of the game are taken into account, and you see how every point came together.
 - Plus and minus: every kill, death, tower and big monster with what it was worth for your team, and your team's chance to win minute by minute. So you also see who carried the game.
 - What was good, what was bad and what to improve, with the numbers of your own game.
 - A progress report after every 5 games: what got better and what got worse.

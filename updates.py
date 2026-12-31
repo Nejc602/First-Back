@@ -23,6 +23,7 @@ from pathlib import Path
 
 VERSION = "1.2"
 NEWS = (
+    "A fairer AI score: your champion, your opponent and the length of the game are taken into account. You see how every point came together.",
     "Matchups: your champion against one enemy, with the win rate, the items that win most there and what to look out for.",
     "What to play: which of your champions to play more or less, what else could suit you, and when you play best.",
     "New patch: what it changed for the champions you play and the items they build.",

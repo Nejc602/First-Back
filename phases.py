@@ -94,7 +94,7 @@ def mean(values):
 def points_of(game):
     """Every number of one game as points from 0 to 1, next to real players of your role and type."""
     group, mine = ai_score.group_of(game["role"], game["champion"]), my_numbers(game)
-    points = group.points(mine, game["champion"])
+    points = group.points(mine, game["champion"], (game.get("rival") or {}).get("champion"))
     if game.get("only_front"):
         points.update({part: points[part] ** ai_score.FRONT_EASE for part in ai_score.FRONT_DEATHS if part in points})
     return mine, points

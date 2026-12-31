@@ -90,7 +90,8 @@ class PostPage:
         b.card(x, y, wide, 92, 12, "panel")
         b.ring(x + 58, y + 46, 68, [(g["score"] / 100, "gold")], g["score"], "number", 5)
         b.put(x + 110, y + 42, who_carried(g), "page")
-        b.put(x + 110, y + 66, f"Place {g['place']} of {g['players']} in this game. Your teammates averaged {g['team_score']}.", "body", "quiet")
+        b.put(x + 110, y + 62, f"Place {g['place']} of {g['players']} in this game. Your teammates averaged {g['team_score']}.", "body", "quiet")
+        b.put(x + 110, y + 80, ai_score.for_this_game(g) or "", "small", "quiet")
         some = g.get("items") or [{"id": i} for i in g.get("final") or ()]
         for n, item in enumerate(some[:6]):
             place = x + wide - 24 - 50 * (len(some[:6]) - n)

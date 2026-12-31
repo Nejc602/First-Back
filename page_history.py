@@ -29,9 +29,9 @@ WHERE = {"TOP_LANE": "top", "MID_LANE": "mid", "BOT_LANE": "bot"}
 SIGNS = {"dragons": "dragon", "elder": "dragon", "heralds": "herald", "grubs": "grubs", "barons": "baron"}
 
 
-def points_text(points):
-    """+4.0 or \u22124.0."""
-    return f"{points:+.1f}".replace("-", "\u2212")
+def points_text(points, digits=1):
+    """+4.0 or \u22124.0. Without digits +4, and 0 has no sign."""
+    return "0" if not digits and not points else f"{points:+.{digits}f}".replace("-", "\u2212")
 
 
 class HistoryPage:
@@ -245,6 +245,8 @@ class HistoryPage:
         who = g.get("group")
         text = f"AI score {g['score']}: better than {g['score']} of 100 {who}. " if who else f"AI score {g['score']} of 100. "
         text += f"Your teammates averaged {g['team_score']}. You were number {g['place']} of the {g['players']} players in this game."
+        if ai_score.for_this_game(g):
+            text += f" {ai_score.for_this_game(g)}"
         if g.get("lp"):
             text += f" {g['lp']['before']} to {g['lp']['rank']}."
         a = b.write(x, y + 26, text, "body", "quiet", half - 20) + 18
@@ -315,9 +317,17 @@ class HistoryPage:
         if not rows:
             return y
         b.put(x, y + 14, "How the score is made", "strong", "text")
-        b.put(x + wide, y + 14, "50 is average", "small", "dim", "e")
+        made = g.get("made")
+        gave = made["areas"] if made else {}
+        b.put(x + wide, y + 14, "points" if made else "50 is average", "small", "dim", "e")
+        if made:
+            b.put(x + wide - 58, y + 14, "of 100", "small", "dim", "e")
         y += 28
-        track, long = x + 172, wide - 172 - 40
+        track, long = x + 172, wide - 172 - (98 if made else 40)
+        if made:
+            b.put(x, y + 13, "Everybody begins with", "small", "quiet")
+            b.put(x + wide, y + 14, 50, "strong", "quiet", "e")
+            y += 23
         behind = {area: numbers for area, _, _, numbers in ai_score.details(g, PEOPLE)}
         for area, percent, weight in rows:
             name = ai_score.AREAS[area][0]
@@ -325,12 +335,38 @@ class HistoryPage:
             b.put(x, y + 13, name, "small", "text")
             b.bar(track, y + 5, long, 8, percent / 100, color, "raised")
             b.line(track + long / 2, y + 2, track + long / 2, y + 16, "quiet")
-            b.put(x + wide, y + 14, percent, "strong", color if color != "title" else "text", "e")
+            b.put(x + wide - (58 if made else 0), y + 14, percent, "small" if made else "strong", color if color != "title" else "text", "e")
+            if made:
+                points = gave.get(area, 0)
+                b.put(x + wide, y + 14, points_text(points, 0), "strong", "win" if points > 0 else "loss" if points < 0 else "quiet", "e")
             b.area(x, y - 3, x + wide, y + 20, tip=f"{name} counts {weight} of 100 for your role and champion. You did better here than "
                    f"{percent} of 100 {g.get('group') or 'players in your role'}.\n" + "\n".join(
                        f"{number}: {you}" + (f" (usual {usual})" if usual else "") for number, you, usual, _ in behind.get(area, ())))
             y += 23
+        if made:
+            b.line(x, y + 2, x + wide, y + 2)
+            b.put(x, y + 22, "AI score", "strong")
+            b.put(x + wide, y + 22, g["score"], "strong", "gold", "e")
+            y = self.fair(b, x, y + 36, wide, g)
         return y + 6
+
+    def fair(self, b, x, y, wide, g):
+        """What was taken out because it was not your doing."""
+        made, name = g["made"], self.app.champions.get(g["champion"], {}).get("name", g["champion"])
+        fair, rival = made["fair"], g.get("rival") and self.app.champions.get(g["rival"]["champion"], {}).get("name", g["rival"]["champion"])
+        b.put(x, y + 14, "Already in it, because it is not your doing", "small", "quiet")
+        y += 22
+        rows = [(f"A game of {g['minutes']:.0f} minutes", fair["length"], "In a short game nobody has much damage or vision yet, in a long one everybody has.")]
+        rows.append((f"What is normal for {name}", fair["champion"], f"Measured with {made['same']:,} real players of {name} in this role. Minus means that {name} "
+                     "usually has better numbers than others of this type." if made["same"] else f"There are too few games of {name} in this role to measure it."))
+        if rival:
+            rows.append((f"How hard {rival} is", fair["rival"], f"Plus means that players against {rival} usually have worse numbers."))
+        for text, points, tip in rows:
+            b.put(x, y + 13, text, "small", "text", width=wide - 60)
+            b.put(x + wide, y + 13, points_text(points, 0), "small", "win" if points > 0 else "loss" if points < 0 else "quiet", "e")
+            b.area(x, y - 2, x + wide, y + 18, tip=tip)
+            y += 20
+        return y
 
     # ----- Every number -----
 
@@ -340,7 +376,7 @@ class HistoryPage:
         found = ai_score.details(g, PEOPLE)
         total = sum(len(numbers) for _, _, _, numbers in found)
         y = b.write(x, y, f"{total} numbers in {len(found)} areas make the AI score of {g['score']}. Usual is {who}. The last column says how many of "
-                    "100 did worse than you.", "body", "quiet", wide) + 14
+                    "100 did worse than you. The champion, the opponent and the length of the game are taken into account in both.", "body", "quiet", wide) + 14
         space, ends = (wide - 16) / 2, [y, y]
         for area, percent, weight, numbers in found:
             column = ends.index(min(ends))
