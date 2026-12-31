@@ -34,13 +34,10 @@ RestartApplications=no
 
 [Languages]
 Name: "en"; MessagesFile: "compiler:Default.isl"
-Name: "sl"; MessagesFile: "compiler:Languages\Slovenian.isl"
 
 [CustomMessages]
 en.CloseFirst=First Back is open. Close it, then click OK.
-sl.CloseFirst=First Back je odprt. Zaprite ga in kliknite V redu.
 en.DeleteGames=Do you also want to delete your games and settings of First Back?
-sl.DeleteGames=Ali želite izbrisati tudi svoje igre in nastavitve v First Back?
 
 [InstallDelete]
 Type: filesandordirs; Name: "{app}\python"

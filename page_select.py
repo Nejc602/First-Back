@@ -23,7 +23,7 @@ class SelectPage:
 
     def refresh(self):
         app = self.app
-        self.board.show((repr(app.select), self.role, self.clicked, self.choosing, app.rival, repr(app.settings["mains"]), app.version,
+        self.board.show((repr(app.select), self.role, self.clicked, self.choosing, app.rival, repr(app.mains()), app.version,
                          app.reader and app.reader.games // 50, len(app.champions)))
 
     def new_match(self):
@@ -76,7 +76,7 @@ class SelectPage:
         me, role = select["me"], select["me"]["role"]
         select = champ_select.with_rival(select, app.roles_played(), app.rival)
         lanes = app.lanes_of(role)
-        advice = champ_select.advise_select(select, app.settings["mains"], champions, lanes)
+        advice = champ_select.advise_select(select, app.mains(), champions, lanes)
         if not me["locked"] and not select["aram"]:
             self.shown_picks = [pick["key"] for pick in advice["ranked"][:3]]
         if me["champion"] != self.last_hover:
@@ -240,7 +240,7 @@ class SelectPage:
 
     def bans(self, b, x, y, wide, select, lanes):
         champions = self.app.champions
-        ideas = champ_select.ban_ideas(select, self.app.settings["mains"], champions, lanes, self.app.games)
+        ideas = champ_select.ban_ideas(select, self.app.mains(), champions, lanes, self.app.games)
         b.put(x, y + 14, "Ban ideas", "head")
         place = x + wide
         for key in sorted((k for k in select["bans"] if k in champions), reverse=True)[:12]:
@@ -250,7 +250,7 @@ class SelectPage:
             b.put(place - 10, y + 12, "Banned", "small", "quiet", "e")
         y += 28
         if not ideas:
-            return b.write(x, y, "Choose your champions for this role in My champions to get ban ideas.", "body", "quiet")
+            return b.write(x, y, "Play some games in this role, or choose your champions in My champions, to get ban ideas.", "body", "quiet")
         keys = {c["name"]: k for k, c in champions.items()}
         space, tall = wide / 3, 0
         for n, (name, reason) in enumerate(ideas):

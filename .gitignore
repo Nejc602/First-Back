@@ -18,6 +18,7 @@
 
 # Downloaded by the app on every PC
 /items_cache.json*
+/patch_changes.json*
 /pictures/
 
 # Made by Python, Windows and VS Code

@@ -11,7 +11,10 @@ Match history: scores your finished games, with length and LP, and shows what wa
 Progress: a report after every 5 games, what got better and what got worse.
 How to improve: a plan from your games with one goal at a time. The app checks the goal after every game.
 Death map: where, when and by whom you died.
-Fireworks: when you reach a new division or a new rank.
+Matchups: your champion against one enemy, from real games.
+What to play: which of your champions win, what else could suit you, and when you play best.
+New patch: what it changed for your champions and items.
+Fireworks: when you reach a new division or a new rank. A quiet screen when you were demoted, or lost several games in a row.
 Reads only from the League client and game on this PC, Riot's Data Dragon, and Riot's match data if you add your own key.
 It never changes anything in League.
 Needs Python 3.9+ and all files of this folder. Nothing else to install. Start this file.
@@ -42,21 +45,26 @@ import look
 import match_coach
 import match_history
 import overlay
+import patches
 import pictures
 import profiles
 import progress
 import real_games
 import scout
 import shared
+import trends
 import updates
 from death_map import DeathMapPage
 from look import COLORS
 from page_builds import BuildsPage
 from page_champions import ChampionsPage
+from page_climb import ClimbPage
 from page_history import HistoryPage
 from page_improve import ImprovePage
 from page_match import MatchPage
+from page_matchup import MatchupPage
 from page_overlay import OverlayPage
+from page_patch import PatchPage
 from page_post import PostPage
 from page_profile import ProfilePage
 from page_progress import ProgressPage
@@ -163,6 +171,7 @@ def load_settings():
                 "read_games": False, "server": "EU West", "learn": next(iter(real_games.RANKS)), "goal": None, "goals_done": [],
                 "compare": None,  # The rank you want to be compared with. None: your own.
                 "celebrated": {},  # Your rank in both queues when the app looked the last time. A higher one gets fireworks.
+                "paused": None,  # The last game of the losses that already got a break message.
                 "version": None,  # The version of the app that ran the last time.
                 "scout": True,  # Look up the ranks of the enemies when a match begins.
                 "overlay": overlay.usual()}
@@ -185,11 +194,12 @@ def load_settings():
 
 def read_choices(saved):
     """What every account has for itself: its champions, goal and rank. Whatever is missing or broken is as in the beginning."""
-    settings = {"mains": {role: [] for role in champ_select.ROLES}, "goal": None, "goals_done": [], "compare": None, "celebrated": {}}
+    settings = {"mains": {role: [] for role in champ_select.ROLES}, "goal": None, "goals_done": [], "compare": None, "celebrated": {}, "paused": None}
     try:
         for role in champ_select.ROLES:
             settings["mains"][role] = [str(c) for c in saved.get("mains", {}).get(role, [])]
         settings["compare"] = saved.get("compare") if saved.get("compare") in real_games.ALL_RANKS else None
+        settings["paused"] = saved.get("paused")
         settings["celebrated"] = {mode: str(name) for mode, name in (saved.get("celebrated") or {}).items()}
         goals = [g for g in [saved.get("goal"), *(saved.get("goals_done") or [])]
                  if g and g.get("topic") in match_coach.NAMES and {"limit", "set"} <= set(g)]
@@ -306,7 +316,8 @@ def parse_game(data, items):
 class App:
     """The window: the menu on the left and one page on the right. What a page shows is in its own file."""
 
-    GROUPS = (("select", "match", "builds", "champions"), ("post", "history", "progress", "improve", "map", "profile"), ("overlay",))
+    GROUPS = (("select", "match", "builds", "matchup", "champions"),
+              ("post", "history", "progress", "improve", "climb", "map", "profile"), ("patch", "overlay"))
 
     def __init__(self, root):
         self.root = root
@@ -341,12 +352,14 @@ class App:
         self.rank, self.shown_key = match_history.my_rank(), None
         # {queue: (rank before, rank now, sentence)} of what is not celebrated yet, and the fireworks while they are on the screen.
         self.promoted, self.moment, self.show = {}, None, None
+        self.pause = None  # (losses in a row, number of the last game, sentence) of a break message that waits.
         self.ranks_read, self.averages = (0, {}), {}
         self.plan_data, self.goal_message = None, (None, "")
         self.progress, self.report_cache = progress.load(), {}
         self.reader, self.real_cache = None, {}
         self.plan, self.same_cache, self.my_name = None, {}, profiles.name(profiles.active)
         self.shared, self.shared_seen = shared.Shared(lambda: self.in_match, write_error), 0
+        self.patches = patches.Patches(get_json, DDRAGON, write_error)
         self.scout = scout.Scout(lambda: champ_select.client_login(self.league_folder), write_error)
         self.updates, self.update_seen = updates.Updates(write_error), (None, "")
         self.updated = self.settings["version"] not in (None, updates.VERSION)  # Then the menu says what is new.
@@ -365,7 +378,7 @@ class App:
         self.pages = {"select": SelectPage(self), "match": MatchPage(self), "builds": BuildsPage(self),
                       "champions": ChampionsPage(self), "history": HistoryPage(self), "progress": ProgressPage(self), "improve": ImprovePage(self),
                       "post": PostPage(self), "profile": ProfilePage(self),
-                      "map": DeathMapPage(self), "overlay": OverlayPage(self)}
+                      "map": DeathMapPage(self), "matchup": MatchupPage(self), "climb": ClimbPage(self), "patch": PatchPage(self), "overlay": OverlayPage(self)}
         self.overlay = overlay.Overlay(self)
         self.page = "history" if self.games else "select"
         self.pages[self.page].board.open()
@@ -425,7 +438,7 @@ class App:
         if self.problem:
             b.put(22, 82, "Something went wrong", "small", "loss")
             b.area(20, 68, MENU - 10, 86, tip=self.problem)
-        y, step = 96, 41 if b.height >= 860 else 34  # The menu is closer together in a small window.
+        y, step = 96, 34 if b.height >= 860 else 31  # The menu is closer together in a small window.
         for group in self.GROUPS:
             for name in group:
                 page, on = self.pages[name], name == self.page
@@ -538,13 +551,14 @@ class App:
             self.games, self.history_note = games, note
             self.rank = match_history.my_rank()
             self.look_for_promotion()
+            self.look_for_break()
             if progress.update(self.progress, self.games):
                 progress.save(self.progress)
             self.use_games()
             self.open_review()
             self.refresh()
         self.celebrate()
-        if self.page in ("builds", "improve", "champions", "overlay", "post"):
+        if self.page in ("builds", "improve", "champions", "overlay", "post", "patch"):
             self.pages[self.page].refresh()  # New games are read all the time, and the match comes and goes.
         if (self.updates.state, self.updates.step) != self.update_seen:
             self.update_seen = self.updates.state, self.updates.step
@@ -653,6 +667,7 @@ class App:
         self.history_wake.set()
         self.updates.stop.set()
         self.shared.stop.set()
+        self.patches.stop.set()
         if self.reader:
             self.reader.close()
         if self.show:
@@ -707,7 +722,7 @@ class App:
         self.rank, self.my_rank = match_history.my_rank(), real_games.rank_of(match_history.my_tier())
         self.my_name = profiles.name(profiles.active)
         self.compared, self.standard_key, self.shown_key, self.averages = 0, "new", None, {}
-        self.promoted, self.ids_before, self.goal_message = {}, None, (None, "")
+        self.promoted, self.pause, self.ids_before, self.goal_message = {}, None, None, (None, "")
         self.steals, self.last_steals = [], (0, [])
         while not self.own_found.empty():
             self.own_found.get()
@@ -717,6 +732,8 @@ class App:
             self.show.close()
         self.pages["history"].open, self.pages["progress"].chosen = None, None
         self.pages["post"].show(None)
+        for name in ("matchup", "climb", "patch"):
+            self.pages[name].forget()
         self.version += 1
         self.look_for_promotion()
         self.use_games()
@@ -734,6 +751,18 @@ class App:
                 write_error(type(error), error, error.__traceback__)
         self.history_wake.set()
         self.refresh()
+
+    # ----- What this profile plays -----
+
+    def mains(self):
+        """{role: champions}: the ones you chose in My champions. In a role without a choice the ones you really play."""
+        return {role: chosen or trends.played_most(self.shown_games, role) for role, chosen in self.settings["mains"].items()}
+
+    def my_role(self):
+        """The role you play most, or the one with the most champions you chose."""
+        played = [g["role"] for g in trends.on_rift(self.shown_games)]
+        chosen = self.settings["mains"]
+        return max(champ_select.ROLES, key=lambda r: (played.count(r), len(chosen[r]), r == "Mid"))
 
     # ----- Your finished games -----
 
@@ -799,16 +828,32 @@ class App:
             if now and before and fireworks.is_higher(now, before):
                 sentence = fireworks.story(before, fireworks.games_it_took(row, before), mode)
                 self.promoted[mode] = before, now, sentence
-            elif now and now != last.get(mode):  # The first time, or a step down.
+            elif now and last.get(mode) and fireworks.is_higher(last[mode], now) and fireworks.fell(row):
+                self.promoted[mode] = last[mode], now, fireworks.sad_story(last[mode], mode)
+            elif now and now != last.get(mode):  # The first time, or a new season.
                 last[mode], changed = now, True
         if changed:
             self.save_settings()
 
+    def look_for_break(self):
+        """Several losses in a row, just now: a message for that, once."""
+        found = trends.time_for_a_break(self.games)
+        self.pause = found if found and found[1] != self.settings["paused"] else None
+
     def celebrate(self):
-        """Fireworks for a promotion, once, and only when you have time: not while a match is found, starts or runs."""
-        if not self.promoted or self.show or self.phase != "waiting":
+        """Fireworks for a promotion, or a quiet message, once, and only when you have time: not while a match is found, starts or runs."""
+        if not (self.promoted or self.pause) or self.show or self.phase != "waiting":
             return
         if not (self.moment == "free" or self.moment == "queue" and self.is_used()):
+            return
+        if not self.promoted:
+            self.look_for_break()  # Maybe it waited too long and you had your break already.
+            if self.pause:
+                losses, self.settings["paused"], sentence = self.pause
+                self.pause = None
+                self.save_settings()
+                self.to_front()
+                self.show_break(losses, sentence)
             return
         mode, (before, now, sentence) = self.promoted.popitem()
         self.settings["celebrated"][mode] = now
@@ -817,16 +862,31 @@ class App:
         self.show_fireworks(before, now, sentence)
 
     def show_fireworks(self, before, now, sentence):
-        def closed():
-            self.show = None
-            self.root.focus_set()
+        """Rockets for a step up, a quiet screen for a step down."""
         if not self.show:
-            self.show = fireworks.Fireworks(self, before, now, sentence, closed)
+            kind = fireworks.Demoted if fireworks.is_higher(before, now) else fireworks.Fireworks
+            self.show = kind(self, before, now, sentence, self.show_closed)
+
+    def show_break(self, losses, sentence):
+        if not self.show:
+            self.show = fireworks.Break(self, losses, sentence, self.show_closed)
+
+    def show_closed(self):
+        self.show = None
+        self.root.focus_set()
 
     def example_fireworks(self):
         """How it will look when you reach the next division. Only from the button in My champions."""
         now = self.rank[1] if self.rank else "Gold I"
         self.show_fireworks(now, fireworks.next_one(now), "Only an example. It comes by itself as soon as you really get there.")
+
+    def example_demoted(self):
+        now = self.rank[1] if self.rank else "Gold I"
+        lower = fireworks.one_before(now)
+        self.show_fireworks(now, lower, "Only an example. It comes by itself when you drop a division.")
+
+    def example_break(self):
+        self.show_break(trends.ROW, "Only an example. It comes by itself, with the numbers of your own games.")
 
     def is_used(self):
         """True when this is the window you are working in right now."""
@@ -1132,6 +1192,8 @@ class App:
             self.reader = real_games.Reader(info, lambda: self.in_match, write_error, lambda: self.my_rank, self.who_am_i,
                                             self.complete_games, self.own_game_found, lambda: self.settings["compare"])
             self.reader.start()
+        if info["patch"] and champions:
+            self.patches.begin(info["patch"])
         by_number = {c["number"]: key for key, c in champions.items()}
         match_number = 0
         while not self.stop.is_set():
@@ -1160,7 +1222,7 @@ class App:
                     result["client"], session = champ_select.read_client(self.league_folder)
                     if session:
                         result["select"] = champ_select.parse_session(session, by_number)
-                    elif self.promoted:
+                    elif self.promoted or self.pause:
                         result["moment"] = champ_select.moment(self.league_folder) if result["client"] == "open" else "free"
             except Exception as error:  # Show the problem instead of silently stopping.
                 result["error"] = f"{type(error).__name__}: {error}"

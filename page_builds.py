@@ -44,7 +44,7 @@ class BuildsPage:
         app = self.app
         if not key and not self.key and app.champions:
             played = [(g["role"], g["champion"]) for g in app.games[:20] if g["role"] and g["champion"] in app.champions]
-            chosen = [(role, mine[0]) for role, mine in app.settings["mains"].items() if mine and mine[0] in app.champions]
+            chosen = [(role, mine[0]) for role, mine in app.mains().items() if mine and mine[0] in app.champions]
             role, key = max(played, key=played.count) if played else chosen[0] if chosen else (None, next(iter(app.champions)))
         if key in app.champions and (key, role) != self.followed:
             self.followed = (key, role)

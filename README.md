@@ -33,7 +33,10 @@ The name comes from the first time you go back to base in a match: the moment wh
 - A progress report after every 5 games: what got better and what got worse.
 - How to improve: what you already do well, then your game part by part, for your role: the lane, first back, waves, vision, objectives and fights. With the exact moments that cost you the most, steps for the next game, and tips for every champion.
 - A map of where and when you die.
-- Fireworks when you reach a new division or a new rank.
+- Matchups: your champion against one enemy, from real games.
+- What to play: which of your champions win, and what else could suit you.
+- New patch: what it changed for your champions and items.
+- Fireworks when you reach a new division or a new rank. A quiet screen when you were demoted, or lost 3 games in a row.
 
 ## Get it (Windows)
 

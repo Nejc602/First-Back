@@ -136,6 +136,12 @@ class ChampionsPage:
         end = b.button(x, y, "See the fireworks", self.app.example_fireworks, "plain", "party")
         b.put(end + 14, y + 23, "They come by themselves when you reach a new division or a new rank.", "small", "quiet",
               width=wide - end)
+        y += 46
+        end = b.button(x, y, "See demoted", self.app.example_demoted, "plain", "climb")
+        b.put(end + 14, y + 23, "It comes by itself when you drop a division, without fireworks.", "small", "quiet", width=wide - end)
+        y += 46
+        end = b.button(x, y, "See the break message", self.app.example_break, "plain", "time")
+        b.put(end + 14, y + 23, "It comes by itself after 3 losses in a row, and only when you are not in a game.", "small", "quiet", width=wide - end)
         y += 74
         self.news_at = y - 20
         b.put(x, y, f"New in version {updates.VERSION}", "head")

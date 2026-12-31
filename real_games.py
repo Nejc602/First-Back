@@ -247,6 +247,22 @@ def games_of(champion, role, patch):
              "items": [tuple(i) for i in json.loads(items)]} for played, win, rival, rune, boots, items, enemies in found], patch
 
 
+def by_patch(champion, role):
+    """{patch: (games, wins, {first item: games})} for one champion in this role, to see what a patch changed."""
+    if not have_games():
+        return {}
+    with closing(reading()) as db:
+        rows = db.execute("SELECT patch, win, items FROM builds WHERE champion = ? AND role = ?", (champion, role)).fetchall()
+    found = {}
+    for patch, win, items in rows:
+        games, wins, first = found.get(patch, (0, 0, {}))
+        items = json.loads(items)
+        if items:
+            first[items[0][0]] = first.get(items[0][0], 0) + 1
+        found[patch] = games + 1, wins + bool(win), first
+    return found
+
+
 def item_orders(games, length):
     """Return (orders, games that got this far). An order is (items, games, wins). The best one is first.
 

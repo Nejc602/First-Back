@@ -9,7 +9,7 @@ ART = 640
 def paint(b, app, title, text, button):
     """button: (text, command)."""
     x, wide = b.column()
-    mains = {role: [k for k in app.settings["mains"][role] if k in app.champions] for role in ROLES}
+    mains = {role: [k for k in app.mains()[role] if k in app.champions] for role in ROLES}
     played = [g["champion"] for g in app.games[:20] if g["champion"] in app.champions]
     chosen = [k for keys in mains.values() for k in keys]
     favorite = max(sorted(set(played)), key=played.count) if played else chosen[0] if chosen else "ahri"

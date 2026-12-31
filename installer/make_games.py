@@ -22,7 +22,7 @@ import shared  # noqa: E402
 
 PLAYERS = 3000  # So many players of every rank, which is 300 games. That is enough for a comparison.
 MOST = 60_000  # Games of the newest patch. More would make the download too big.
-ENOUGH = 5_000  # With fewer games of the newest patch, the patch before comes along.
+BEFORE = 10_000  # Games of the patch before.
 WORTH_IT = 300  # So many more games than on GitHub are needed for a new upload.
 
 
@@ -55,11 +55,11 @@ def collect(file):
     with closing(sqlite3.connect(f"file:{Path(file).as_posix()}?mode=ro", uri=True)) as db:
         counts = dict(db.execute("SELECT patch, COUNT(*) FROM games WHERE used = 1 GROUP BY patch"))
         patches = sorted(counts, key=real_games.patch_order, reverse=True)
-        patches = patches[:1 if counts[patches[0]] >= ENOUGH else 2]
+        patches = patches[:2]  # The patch before comes along, to see what the new one changed.
         for table in ("games", "builds", "lanes"):
             columns, rows = [row[1] for row in db.execute(f"PRAGMA table_info({table})")], []
             for n, patch in enumerate(patches):
-                most = (MOST if n == 0 else 2 * ENOUGH) * (10 if table == "builds" else 1)
+                most = (MOST if n == 0 else BEFORE) * (10 if table == "builds" else 1)
                 newest = f" ORDER BY rowid DESC LIMIT {most}" if table != "lanes" else ""
                 rows += db.execute(f"SELECT {', '.join(columns)} FROM {table} WHERE patch = ?{' AND used = 1' if table == 'games' else ''}{newest}",
                                    (patch,)).fetchall()

@@ -47,6 +47,14 @@ def next_one(name):
     return f"{TIERS[number // 4].capitalize()} {DIVISIONS[number % 4]}"
 
 
+def one_before(name):
+    """The division below this one. Nothing is below Iron IV."""
+    number = max(0, step(name) - 1)
+    if number >= 4 * len(TIERS):
+        return TOP_TIERS[number - 4 * len(TIERS)].capitalize()
+    return f"{TIERS[number // 4].capitalize()} {DIVISIONS[number % 4]}"
+
+
 def is_higher(now, before):
     return None not in (step(now), step(before)) and step(now) > step(before)
 
@@ -75,6 +83,17 @@ def games_it_took(row, before):
     return (won, lost) if won > 0 and lost >= 0 and row[end]["losses"] else None  # Without losses League did not tell them.
 
 
+def fell(row):
+    """True when the last step in this row of ranks was a real demotion. A new season also starts lower, but with fewer games."""
+    now = name_of(row[-1])
+    old = next((seen for seen in reversed(row) if name_of(seen) != now), None)
+    return bool(old and is_higher(name_of(old), now) and row[-1]["wins"] + row[-1]["losses"] > old["wins"] + old["losses"])
+
+
+def sad_story(before, mode):
+    return f"You dropped from {before}{' in Ranked Flex' if 'Flex' in mode else ''}. Your games are still there: Post game shows what hurt most."
+
+
 def story(before, took, mode):
     """The sentence below the new rank."""
     queue = " in Ranked Flex" if "Flex" in mode else ""
@@ -89,10 +108,13 @@ def story(before, took, mode):
 class Fireworks:
     """Covers the whole window until you click Continue."""
 
+    title, party = "Congratulations!", True
+
     def __init__(self, app, before, after, sentence, closed):
         self.app, self.after, self.sentence, self.closed = app, after, sentence, closed
         self.tier = after.split()[0]
         self.light = LIGHTS.get(self.tier.lower(), COLORS["gold"])
+        self.line = f"You are {after} now"
         self.colors = (self.light, COLORS["gold"], COLORS["title"], COLORS["win"], COLORS["loss"], "#f4f7f6")
         self.long = SECONDS[self.tier != before.split()[0]]
         self.sparks, self.free, self.rockets, self.flashes, self.stars = [], [], [], [], []
@@ -160,19 +182,25 @@ class Fireworks:
 
     def words(self):
         c, keep, middle, y = self.canvas, ("still", "words"), self.center[0], self.center[1] + EMBLEM / 2
-        c.create_image(*self.center, image=self.glow(self.light, 1), tags=keep)
+        self.sign(c, keep)
+        c.create_text(middle, y + 44, text=self.title, font=FONTS["congrats"], fill=COLORS["text"], tags=keep)
+        c.create_text(middle, y + 98, text=self.line, font=FONTS["number"], fill=self.light, tags=keep)
+        c.create_text(middle, y + 130, text=self.sentence, font=FONTS["body"], fill=COLORS["quiet"], tags=keep)
+        self.buttons = {}
+        if not self.party:
+            return self.button(middle - 64, y + 160, 128, "Continue", self.close, "plain", keep)
+        self.button(middle - 134, y + 160, 128, "Continue", self.close, "gold", keep)
+        self.button(middle + 6, y + 160, 128, "Once more", self.again, "plain", keep)
+        c.create_text(middle, y + 226, text="Click into the sky for one more rocket.", font=FONTS["tiny"], fill=COLORS["dim"], tags=keep)
+
+    def sign(self, c, keep):
+        """The picture above the words: the emblem of the rank with a light behind it."""
+        c.create_image(*self.center, image=self.glow(self.light, 1 if self.party else .5), tags=keep)
         emblem = c.create_image(*self.center, tags=keep)
         found = self.app.pictures.get(c, emblem, "rank", self.tier, EMBLEM, EMBLEM, 0, False)
         self.emblem = ("rank", self.tier, EMBLEM, EMBLEM, 0, False)
         if found:
             c.itemconfigure(emblem, image=found)
-        c.create_text(middle, y + 44, text="Congratulations!", font=FONTS["congrats"], fill=COLORS["text"], tags=keep)
-        c.create_text(middle, y + 98, text=f"You are {self.after} now", font=FONTS["number"], fill=self.light, tags=keep)
-        c.create_text(middle, y + 130, text=self.sentence, font=FONTS["body"], fill=COLORS["quiet"], tags=keep)
-        self.buttons = {}
-        self.button(middle - 134, y + 160, 128, "Continue", self.close, "gold", keep)
-        self.button(middle + 6, y + 160, 128, "Once more", self.again, "plain", keep)
-        c.create_text(middle, y + 226, text="Click into the sky for one more rocket.", font=FONTS["tiny"], fill=COLORS["dim"], tags=keep)
 
     def button(self, x, y, wide, text, command, kind, keep):
         c, name = self.canvas, f"button {text}"
@@ -188,7 +216,7 @@ class Fireworks:
         for x1, y1, x2, y2, command in list(self.buttons.values()):
             if self.shown and x1 <= event.x <= x2 and y1 <= event.y <= y2:
                 return command()
-        if self.begin:
+        if self.begin and self.party:
             self.launch(event.x, min(event.y, self.size[1] * .8))
 
     def again(self):
@@ -278,9 +306,15 @@ class Fireworks:
         if self.begin is None:
             if self.to_make:
                 self.glow(*self.to_make.pop())  # One after the other, so nothing has to be made during the show.
-            elif self.size and (self.emblem in self.app.pictures.ready or now - self.asked > 3):  # It waits for the emblem, not for long.
+            elif self.size and (self.emblem is None or self.emblem in self.app.pictures.ready or now - self.asked > 3):  # It waits for the emblem, not for long.
                 self.begin = now
-                self.launch(*self.center, main=True)
+                if self.party:
+                    self.launch(*self.center, main=True)
+                else:
+                    self.shown = True
+                    c.itemconfigure("words", state="normal")
+        elif not self.party:
+            pass  # Only the stars move.
         else:
             if self.sparks:
                 self.pace += (min(.2, real) - self.pace) * .05
@@ -290,7 +324,7 @@ class Fireworks:
         if now > self.next_star and self.stars:
             self.next_star = now + .09
             c.itemconfigure(random.choice(self.stars), fill=look.mix(SKY, "text", random.uniform(.2, 1)))
-        busy = self.sparks or self.rockets or self.flashes or self.begin is None or now - self.begin < self.long
+        busy = self.sparks or self.rockets or self.flashes or self.begin is None or self.party and now - self.begin < self.long
         spent = (time.perf_counter() - now) * 1000
         self.timer = c.after(max(2, round(15 - spent)) if busy else 90, self.tick)
 
@@ -353,6 +387,32 @@ class Fireworks:
                 c.itemconfigure(flash[0], image=self.glow(flash[1], next(s for s in reversed(STRENGTHS) if s >= strength)))
 
 
+class Demoted(Fireworks):
+    """The same night, but quiet: no rockets, and nothing to celebrate."""
+
+    title, party = "Demoted", False
+
+
+class Break(Fireworks):
+    """Several losses in a row. A quiet night with a moon, and what your own games say about going on."""
+
+    title, party = "Take a break", False
+
+    def __init__(self, app, losses, sentence, closed):
+        super().__init__(app, "Gold", "Gold", sentence, closed)
+        self.line = f"{losses} losses in a row"
+        self.canvas.delete("words")
+        self.words()
+        self.canvas.itemconfigure("words", state="hidden")
+
+    def sign(self, c, keep):
+        x, y = self.center
+        self.emblem = None
+        c.create_image(x, y, image=self.glow(self.light, .75), tags=keep)
+        self.glows["moon"] = tk.PhotoImage(master=c, data=moon("#f3e3b4"))
+        c.create_image(x, y, image=self.glows["moon"], tags=keep)
+
+
 def sky_color(down):
     """The sky at this height: 0 is the top, 1 the bottom."""
     return look.mix(SKY, HORIZON, down ** 1.6)
@@ -363,6 +423,18 @@ def ball():
     turn, deep = random.uniform(0, 2 * math.pi), random.uniform(-1, 1)
     wide = math.sqrt(1 - deep * deep)
     return math.cos(turn) * wide, math.sin(turn) * wide
+
+
+def moon(color, half=70, size=62):
+    """A crescent with smooth edges, as a PNG."""
+    pixels = bytearray()
+    for y in range(2 * half):
+        for x in range(2 * half):
+            far = math.hypot(x + .5 - half, y + .5 - half)
+            cut = math.hypot(x + .5 - half - 32, y + .5 - half + 18)
+            inside = max(0, min(1, size - far + .5)) * max(0, min(1, cut - size + 4.5))
+            pixels += bytes((*look.rgb(color), round(255 * inside)))
+    return look.png(2 * half, 2 * half, bytes(pixels))
 
 
 def soft_light(color, strength, half=170):

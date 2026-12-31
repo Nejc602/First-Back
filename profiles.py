@@ -16,7 +16,7 @@ import kept_games
 import match_history
 import progress
 
-CHOICES = ("mains", "goal", "goals_done", "compare", "celebrated")  # The settings that every account has for itself.
+CHOICES = ("mains", "goal", "goals_done", "compare", "celebrated", "paused")  # The settings that every account has for itself.
 MAIN_SHARE = .5  # An account owns the old games when this share of the newest ones is in its own list.
 LEFT = "unclaimed"  # Old games of another account, until you sign in to it.
 home = None  # The folder of the app.
@@ -129,7 +129,8 @@ def claim(number, listed, settings):
     """Give a new profile what belongs to it from the old games. What is not its own waits for the other account."""
     mine, found = folder(number), old_place()
     write = match_history.write_file
-    choices_now = {"mains": settings["mains"], "goal": None, "goals_done": [], "compare": None, "celebrated": {}}
+    # A new account begins empty. The app takes the champions it really plays until you choose some.
+    choices_now = {"mains": {}, "goal": None, "goals_done": [], "compare": None, "celebrated": {}, "paused": None}
     if found:
         place, first = found
         files, kept = own_files(place), kept_games.FOLDER if first else place / "games"

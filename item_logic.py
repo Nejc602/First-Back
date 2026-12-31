@@ -110,7 +110,7 @@ NEVER_BURN = {"leblanc"}
 NEVER_FIRST = {3031, 3036, 3033, 6694, 3026, 3089, 3135, 3137}
 LATE = {3089, 3026, 3036, 3033, 6694, 3135, 3137}  # Usually not among the first two.
 NEVER = {3041, 1082}  # Mejai's Soulstealer is never suggested. Dark Seal is only a part.
-# Your own decisions. Real games do not change these first items.
+# The most usual first item in real games (Veigar: 113 of 237), also when the games of one lane state say something else.
 MY_FIRST = {"veigar": 6657}
 
 NEEDS_MANA = {6655, 3118, 2503, 3003, 3004, 6657, 2522, 3110, 3119, 3508, 2526}  # Wasted without mana.

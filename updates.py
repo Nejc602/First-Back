@@ -23,6 +23,10 @@ from pathlib import Path
 
 VERSION = "1.2"
 NEWS = (
+    "Matchups: your champion against one enemy, with the win rate, the items that win most there and what to look out for.",
+    "What to play: which of your champions to play more or less, what else could suit you, and when you play best.",
+    "New patch: what it changed for the champions you play and the items they build.",
+    "A quiet screen when you were demoted, and one that tells you to take a break after 3 losses in a row.",
     "Everybody gets fresh real games by themselves, without a key: builds, win rates, matchups and players of most ranks to compare with.",
     "Every League account has its own profile. It changes by itself when you sign in with another one.",
     "How to improve is new: your game part by part, with the moments that cost you the most and what to do.",
