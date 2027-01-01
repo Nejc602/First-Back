@@ -10,49 +10,18 @@ import builds
 import champ_select
 import early_buys
 import item_logic
-from item_logic import name_set
 
 BOOTS, CONTROL_WARD, REFILLABLE = 1001, 2055, 2031
 DARK_SEAL, TEAR, CLOTH, MANTLE, BRAMBLE = 1082, 3070, 1029, 1033, 3076
+THORNMAIL = 3075
 MEJAI = 3041  # Never suggested.
 POTIONS = {REFILLABLE, 2033}
 EARLY = 14 * 60  # Until then a potion that fills up again is worth its gold.
 BEGIN = 90  # Seconds. Before that you have only bought your first items.
 SLOTS = 6
-WHOLE = .15  # A finished part, like Lost Chapter, is stronger than single pieces for the same gold, so it may cost this share more.
 BIG_PART = 900  # Gold. A part of this size, like Lost Chapter, comes before everything else.
 MAGES = {"mage", "battlemage", "aphit"}
-# Who heals so much in lane that anti-heal is worth it early, and who only does when you are behind: everybody else in HEALERS.
-LANE_HEALERS = name_set("Aatrox Briar Fiora Illaoi Olaf Soraka Sona Swain Sylas Vladimir Warwick Yuumi")
-# Bramble Vest works only against attacks, so it does nothing against healers who use abilities.
-BITERS = name_set("Aatrox Belveth Briar Darius Fiora Gwen Illaoi Irelia Nasus Olaf Trundle Warwick")
 
-
-def choices(item, pool, items):
-    """Every way to buy this item or only parts of it, as lists of items. pool: the parts you own that are not counted yet."""
-    if item in pool:
-        pool.remove(item)
-        return [[]]
-    found = [[]]
-    for part in (int(p) for p in items[str(item)]["from"] if str(p) in items):
-        found = [one + two for one in found for two in choices(part, pool, items)]
-    return [*found, [item]]
-
-
-def buy(some, own, items):
-    """Buy these one after the other, the expensive ones first, like the shop counts it: (gold, what you own after that)."""
-    pool, paid = list(own), 0
-    for item in sorted(some, key=lambda i: -items[str(i)]["gold"]):
-        cost, used = item_logic.cost_left(item, pool, items)
-        paid += cost
-        for part in used:
-            pool.remove(part)
-        pool.append(item)
-    return paid, pool
-
-
-def slots(pool, items):
-    return len([i for i in pool if items[str(i)]["gold"]])
 
 
 def first_back(game, items):
@@ -98,12 +67,10 @@ def tricks(game, items, own):
                   for i in p["ids"] if str(i) in items)
     if str(wounds) in items and not partner and not any(items[str(i)]["wounds"] for i in own):
         for enemy in enemies:
-            who, much = enemy["key"].lower(), 0
-            if who in LANE_HEALERS:
-                much = .8
-            elif who in item_logic.HEALERS and (level < 0 or deaths(enemy)):
-                much = .72
-            if much and (wounds != BRAMBLE or who in BITERS):
+            who, heals = enemy["key"].lower(), item_logic.heal_size(enemy)  # How much players buy anti-heal because of this champion.
+            much = .8 if heals >= .8 else .72 if heals >= .4 and (level < 0 or deaths(enemy)) else 0
+            bites = item_logic.MODEL.times(THORNMAIL, "enemy", who) >= 1.1 if item_logic.MODEL else enemy.get("ad_share", 1) >= .5
+            if much and (wounds != BRAMBLE or bites):  # Bramble Vest works only against attacks.
                 how = "when they attack you" if wounds == BRAMBLE else "with every hit of yours"
                 found.append((much, f"Anti-heal for {enemy['champion']}", [wounds], f"{enemy['champion']} heals a lot in lane. This takes away 40% of it {how}."))
                 break
@@ -124,7 +91,7 @@ def tricks(game, items, own):
     enemy = enemies[0] if enemies and lane else None
     if enemy and style not in item_logic.MARKSMEN and style != "lethality":
         part = CLOTH if enemy["ad_share"] > .6 else MANTLE if enemy["ad_share"] < .4 else None
-        danger = item_logic.STASIS_NEED.get(enemy["key"].lower(), 0) >= .85
+        danger = item_logic.MODEL and item_logic.MODEL.times(3157, "enemy", enemy["key"].lower()) >= 1.15  # The Zhonya's champions.
         needs = part in names and part not in own and later(key, role, part, items)
         if needs and (level < 0 or deaths(enemy) or danger):
             why = f"{enemy['champion']} killed you {deaths(enemy)} times." if deaths(enemy) > 1 else f"{enemy['champion']} killed you already." if deaths(
@@ -168,8 +135,8 @@ def with_real(ours, main, real, game, own, items, name, target):
         _, same, _ = early_buys.counted(mine, buy_this, gold)
         if buy_this in known or same < early_buys.LEAST or MEJAI in buy_this or not all(str(i) in items for i in buy_this):
             continue
-        paid, pool = buy(buy_this, own, items)
-        if paid <= gold and slots(pool, items) <= SLOTS:
+        paid, pool = item_logic.buy(buy_this, own, items)
+        if paid <= gold and item_logic.slots(pool, items) <= SLOTS:
             left = 0 if target in pool else item_logic.cost_left(target, pool, items)[0]
             scored.append((early_buys.worth(buy_this, points, items), {
                 "title": "Real players", "buy": sorted(buy_this, key=lambda i: -items[str(i)]["gold"]), "cost": paid, "rest": gold - paid, "left": left,
@@ -202,22 +169,16 @@ def baskets(game, items, real=None):
     item = target["id"]
     if item in own:
         return None
-    every = choices(item, list(own), items)
+    every = item_logic.ways_to_buy(item, list(own), items)
     name = items[str(item)]["name"]
 
     def option(title, extra, why):
         """extra: what is bought besides the parts of your item."""
-        fits = []
-        for some in every:
-            paid, pool = buy([*some, *extra], own, items)
-            if paid <= gold and slots(pool, items) <= SLOTS:
-                left = 0 if item in some else item_logic.cost_left(item, pool, items)[0]
-                whole = sum(items[str(i)]["gold"] for i in some if items[str(i)]["from"])
-                fits.append((left - WHOLE * whole, len(some), left, paid, some))
+        fits = item_logic.best_parts(item, own, items, gold, extra, SLOTS)
         if not fits:
             return None
-        *_, left, paid, some = min(fits)
-        return {"title": title, "buy": [*sorted(some, key=lambda i: -items[str(i)]["gold"]), *extra], "cost": paid, "rest": gold - paid, "left": left,
+        some, paid, left = fits
+        return {"title": title, "buy": [*some, *extra], "cost": paid, "rest": gold - paid, "left": left,
                 "why": why}
 
     # Parts of your item first when a big one is possible. Otherwise what fits the lane.

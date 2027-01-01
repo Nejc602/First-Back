@@ -41,6 +41,7 @@ import desktop
 import fireworks
 import item_logic
 import kept_games
+import learned
 import look
 import match_coach
 import match_history
@@ -292,6 +293,7 @@ def parse_game(data, items):
             "power": "?",
             "dragons": dragons.get(p.get("team"), []),
             "keystone": ((p.get("runes") or {}).get("keystone") or {}).get("displayName", "-"),
+            "keystone_id": ((p.get("runes") or {}).get("keystone") or {}).get("id", 0),
             "level": p.get("level", 0),
             "kda": "{}/{}/{}".format(*(scores.get(k, 0) for k in ("kills", "deaths", "assists"))),
             "cs": scores.get("creepScore", 0),
@@ -363,6 +365,8 @@ class App:
         self.reader, self.real_cache = None, {}
         self.plan, self.same_cache, self.my_name = None, {}, profiles.name(profiles.active)
         self.shared, self.shared_seen = shared.Shared(lambda: self.in_match, write_error), 0
+        self.learner = learned.Learner(item_logic.use_model, lambda: self.in_match, write_error)
+        self.learned_seen = 0
         self.patches = patches.Patches(get_json, DDRAGON, write_error)
         self.scout = scout.Scout(lambda: champ_select.client_login(self.league_folder), write_error)
         self.updates, self.update_seen = updates.Updates(write_error), (None, "")
@@ -542,6 +546,8 @@ class App:
         latest = None
         while not self.switches.empty():
             self.switch_profile(*self.switches.get())
+        if self.learner.count != self.learned_seen:  # Everything that shows suggestions is drawn again.
+            self.learned_seen, self.version = self.learner.count, self.version + 1
         if self.shared.count != self.shared_seen:
             self.new_shared_games()
         while not self.results.empty():
@@ -674,6 +680,7 @@ class App:
         self.updates.stop.set()
         self.shared.stop.set()
         self.patches.stop.set()
+        self.learner.close()
         if self.reader:
             self.reader.close()
         if self.show:
@@ -748,6 +755,7 @@ class App:
     def new_shared_games(self):
         """Fresh games for everybody arrived. Everything that is worked out from real games is looked up again."""
         self.shared_seen = self.shared.count
+        self.learner.look()
         self.real_cache, self.lane_cache, self.same_cache, self.averages, self.back_cache = {}, {}, {}, {}, {}
         self.ranks_read, self.played_cache, self.compared = (0, {}), None, 0
         if self.reader:
@@ -1226,6 +1234,7 @@ class App:
             self.reader.start()
         if info["patch"] and champions:
             self.patches.begin(info["patch"])
+            self.learner.begin(real_games.short_patch(info["patch"]))
         by_number = {c["number"]: key for key, c in champions.items()}
         match_number = 0
         while not self.stop.is_set():

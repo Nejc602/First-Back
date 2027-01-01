@@ -70,7 +70,7 @@ def look_out(rival, champions):
         found.append(f"One ability of {name} catches you and starts everything. Watch for it, and trade right after it missed.")
     if rival in champ_select.LONG_RANGE:
         found.append(f"{name} hits from far away. Keep moving, above all when you walk up for a minion.")
-    if rival in item_logic.BIG_HEALERS:
+    if item_logic.heal_size({"key": rival}) >= .7:
         found.append(f"{name} heals a lot in long fights. Trade short, and think of an item with anti-heal.")
     if rival in champ_select.ANTI_ATTACK:
         found.append(f"{name} can stop or weaken basic attacks for a moment. Wait until that is over before you go on.")

@@ -16,7 +16,7 @@ from math import prod
 from pathlib import Path
 
 import builds
-from item_logic import AD_SHARE, BIG_HEALERS, DAMAGE_ROLE, HEALERS, HEAVY_CC, OWN_AD_SHARE, STYLE_OF, guess_style, name_set
+from item_logic import AD_SHARE, DAMAGE_ROLE, HEALERS, HEAVY_CC, OWN_AD_SHARE, STYLE_OF, guess_style, heal_size, name_set
 
 ROLES = ("Top", "Jungle", "Mid", "Bot", "Support")
 CLIENT_ROLES = {"top": "Top", "jungle": "Jungle", "middle": "Mid", "bottom": "Bot", "utility": "Support"}
@@ -397,7 +397,7 @@ def rate_pick(key, role, select, champions, lanes=None):
             add(5, f"outranges {champions[e]['name']} in lane")
         elif reach > 300 and gap <= -75:
             add(-5, f"{champions[e]['name']} outranges you in lane")
-    healers = [e for e in enemies if e in BIG_HEALERS]
+    healers = [e for e in enemies if heal_size({"key": e}) >= .7]
     if len(healers) >= 2 and style in ("lethality",):
         add(-3, f"{named(healers, champions)} can heal your burst back")
 

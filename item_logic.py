@@ -12,7 +12,8 @@ Item stats and prices come from Riot's Data Dragon.
 """
 
 import re
-from math import log
+from collections import Counter
+from math import exp, log
 
 import builds
 
@@ -93,32 +94,22 @@ STYLE_WORDS = {"crit": "marksmen", "onhit": "champions with strong attacks", "ad
 WOUND_ITEMS = {"crit": {3033}, "onhit": {3033}, "adcaster": {3033}, "lethality": {6609}, "fighter": {6609, 3075}, "tank": {3075},
                "mage": {3165}, "battlemage": {3165}, "aphit": {3165}, "enchanter": {3165}}
 
-# Burn items only suit champions that keep hitting for a while.
-BURN_ITEMS = {6653, 2503, 3116}
-BURN_CHAMPIONS = name_set("Anivia AurelionSol Azir Brand Cassiopeia Fiddlesticks Heimerdinger Hwei Karthus Lillia Malzahar "
-                          "Mordekaiser Morgana Rumble Ryze Singed Swain Taliyah Teemo Velkoz Viktor Ziggs Zyra")
-# Items that beat high health, for the styles that can use them.
-HEALTH_ITEMS = {"crit": 3036, "onhit": 3153, "adcaster": 3153}
 # The cheap part with anti-heal: Executioner's Calling, Bramble Vest or Oblivion Orb.
 ORB = 3916
+WOUNDS = (3033, 3075, 3165, 6609)  # The finished items with anti-heal.
 ANTI_HEAL = {"crit": 3123, "onhit": 3123, "adcaster": 3123, "lethality": 3123, "fighter": 3123, "tank": 3076}  # Else the orb.
 
-# Burn items stay away from these champions, also when real games show that some players try them.
-NEVER_BURN = {"leblanc"}
-
-# Good items, but never the first one you finish.
-NEVER_FIRST = {3031, 3036, 3033, 6694, 3026, 3089, 3135, 3137}
-LATE = {3089, 3026, 3036, 3033, 6694, 3135, 3137}  # Usually not among the first two.
+# Infinity Edge is never the first item (the user's rule). Real players agree: it is the first one in 1 of 1,000 games on the bottom lane.
+NEVER_FIRST = {3031}
+LATE = {3089, 3026, 3036, 3033, 6694, 3135, 3137}  # Only for champions without real games: usually not among the first two.
 NEVER = {3041, 1082}  # Mejai's Soulstealer is never suggested. Dark Seal is only a part.
-# The most usual first item in real games (Veigar: 113 of 237), also when the games of one lane state say something else.
-MY_FIRST = {"veigar": 6657}
-
 NEEDS_MANA = {6655, 3118, 2503, 3003, 3004, 6657, 2522, 3110, 3119, 3508, 2526}  # Wasted without mana.
 LOST_CHAPTER = 3802  # One item from it is enough, so the other options skip it once it is used.
 BIG_PART = 800  # With this much gold in parts, the app treats the item as the one you are building.
 MANA_ITEMS = {6655, 3118, 2503, 6657, 3003}  # One of these is usually enough mana.
 
-# Two items that only make sense against certain abilities. How much each champion is a reason for them, 1 is enough alone.
+# Only for the tips in Matchups: who kills you in one moment, and who catches you. The items are learned, see learned.py.
+# How much each champion is a reason for them, 1 is enough alone.
 # Zhonya's Hourglass: an ultimate or a jump that kills you unless you are untouchable for a moment.
 STASIS_NEED = {
     "zed": 1.1, "karthus": 1, "masteryi": 1, "fizz": 1, "rengar": 1, "fiddlesticks": .9, "nocturne": .85, "vi": .85, "talon": .85, "khazix": .85,
@@ -131,13 +122,9 @@ SHIELD_NEED = {
     "blitzcrank": 1, "malzahar": 1, "morgana": .95, "ashe": .85, "thresh": .8, "zoe": .8, "skarner": .8, "leblanc": .7, "nautilus": .7, "pyke": .7,
     "lux": .7, "lissandra": .7, "twistedfate": .7, "elise": .65, "veigar": .6, "syndra": .6, "vi": .6, "nocturne": .6, "ahri": .55, "neeko": .5,
     "annie": .5, "varus": .5, "hwei": .5, "rammus": .5}
-# They start fights in the middle of the enemies, so for them Zhonya's Hourglass is a normal item.
-STASIS_CHAMPIONS = name_set("Fiddlesticks Kennen Neeko Swain Vladimir Morgana Galio Rumble")
-NEED_ONE, NEED_TWO = .95, 1.5  # One enemy who is a reason alone, or two together.
-RIVAL_NEED, KILLER_NEED = 1.3, .2  # Your lane opponent counts more, and everybody who has killed you in this match already.
 PLANNED = (18, 11, 6)  # Points for the items that champ select planned after your first one, so the plan only changes for a good reason.
 
-# Only one item from each group may be owned.
+# Only one item from each group may be owned. As soon as there are real games, learned.py finds these pairs itself.
 GROUPS = [
     {3033, 3036, 6694, 3302, 3071}, {3135, 3137, 8010, 3302}, {3053, 3156, 6673, 2525},
     {3074, 3748, 6698, 6631}, {3078, 3100, 6662, 3508, 2510}, {3068, 6664}, {3003, 3004, 3119, 2526},
@@ -159,28 +146,21 @@ LANE_NAMES = {-2: "far behind", -1: "behind", 0: "even", 1: "ahead", 2: "far ahe
 # How big a lead has to be, as a share of the weaker player's strength and in points.
 LANE_STEPS = {1: (.08, 500), 2: (.22, 1400)}
 LANE_EASE = .65  # A state only ends when the lead shrinks to this part of the limit, so it does not flicker.
-NEEDS_KILLS = {6697: 1, 6696: .5}  # Items that give little when you do not get kills.
-# Items that keep you alive although their resistances alone do not show it.
-LIFESAVERS = {6673, 3053, 3026, 3157, 3102, 3156, 3814, 3139, 2525}
-
 # ---------- Real games ----------
 
 REAL_ENOUGH = 20  # With this many real games in your situation, they replace the usual build of the list,
 REAL_CLEAR = 5  # as long as the most built item was finished in at least this many of them.
 # How much the wider numbers count against the exact ones, in games. See chances().
 WIDER = {"guide": 4, "all": 40, "place": 5, "same": 40}
+MODEL = None  # What was learned from all real games: learned.Model. None before the first games are there.
+ONLY_WHEN_NEEDED = {3157, 3102}  # Zhonya's Hourglass and Banshee's Veil only against somebody who makes them necessary (the user's rule).
+NECESSARY = .14  # As a logarithm: these enemies make players build it 1.15 times as often.
+OFTEN = .25  # Unless it is what this share of the champion's players builds next anyway.
+WHOLE = .15  # A finished part, like Lost Chapter, is stronger than single pieces for the same gold, so it may cost this share more.
 CHANCE_STEP = 16  # An item that is built 2.7 times as often as another one gets this many points more.
-# How strongly each rule about the match counts. Measured on 12,989 choices in real ranked games: 1 would mean that players
-# follow the rule exactly as strongly as its points below say. "lane" is our own choice, because players change their items
-# very little when their lane goes well or badly. "healing" is for marksmen, see judge_healing().
-STRENGTH = {"armor": .35, "magic resist": .75, "untouchable": .4, "spell shield": .5, "healing": .8, "armor penetration": .6,
-            "magic penetration": .9, "high health": .3, "tenacity": .25, "crowd control": .5, "shields": .9, "crits": .5,
-            "lane": .5}
 SEEN_ENOUGH = 20  # From this many real games on, the app trusts that an item nobody builds does not suit your champion.
+RARE = .015  # An item that is built in fewer of all games of your champion is an accident.
 SEEN_SHARE = .03  # An item is normal for your champion when it was finished in this share of its games, and in 2 at least.
-# Points an item must earn against these enemies to be suggested although it is not normal for your champion: when a few
-# players of the champion built it, and when nobody did.
-NEEDED, NEEDED_NEW = 16, 32
 FAR_ENOUGH = 10  # Games that got as far as yours, before the reason counts only them.
 
 ABOUT = {
@@ -479,10 +459,10 @@ def seen_items(games, role, done=0):
             "share": {i: max(n / len(found), late_times.get(i, 0) / max(1, len(late))) for i, n in times.items()}}
 
 
-def follow_build(options, finished, chosen, items, map_number, level):
+def follow_build(options, finished, chosen, items, map_number):
     """The build you are on: the one your finished items belong to, otherwise the usual one.
 
-    Returns (build, how well it matches, other builds, usual first item that is skipped because you are behind).
+    Returns (build, how well it matches, other builds).
     """
     def sold(item_id):
         item = items.get(str(item_id))
@@ -494,13 +474,9 @@ def follow_build(options, finished, chosen, items, map_number, level):
     def match(b):
         return sum(1 if n else 2 for n, i in enumerate(b["items"]) if i in have)
     if not usable:
-        return None, 0, [], None
-    best, instead_of = max(usable, key=match), None
-    if not match(best) and level < 0 and best["items"][0] in NEEDS_KILLS:
-        safer = next((b for b in usable if b["items"][0] not in NEEDS_KILLS), None)
-        if safer:
-            best, instead_of = safer, best["items"][0]
-    return best, match(best), [b for b in usable if b is not best], instead_of
+        return None, 0, []
+    best = max(usable, key=match)
+    return best, match(best), [b for b in usable if b is not best]
 
 
 def listing(players, limit=2):
@@ -509,7 +485,12 @@ def listing(players, limit=2):
 
 
 def heal_size(player):
+    """How much players buy anti-heal because of this enemy, from 0 to 1.2. Without real games a rough guess."""
     key = player["key"].lower()
+    if MODEL:
+        some = [MODEL.effects["enemy"][f"{i} {key}"] for i in WOUNDS if f"{i} {key}" in MODEL.effects["enemy"]]
+        if some:
+            return clamp(sum(some) / len(some) / .35, 0, 1.2)
     return 1 if key in BIG_HEALERS else .4 if key in HEALERS else .2
 
 
@@ -536,51 +517,16 @@ def clamp(value, low, high):
     return max(low, min(high, value))
 
 
-def reasons_for(needs, enemies, lane):
-    """The enemies who make one of the two special items necessary, the biggest reason first. Empty when it is not.
-
-    needs: STASIS_NEED or SHIELD_NEED. An enemy who is far behind is no reason, and one who is fed is a bigger one.
-    """
-    found = []
-    for p in enemies:
-        size = needs.get(p["key"].lower(), 0) * clamp(p["weight"], .5, 1.4)
-        if lane and lane["key"] == p["key"]:
-            size *= RIVAL_NEED
-        found.append((size * (1 + KILLER_NEED * min(3, p.get("killed_me", 0))), p))
-    found = sorted((f for f in found if f[0] > .3), key=lambda f: -f[0])
-    if not found or found[0][0] < NEED_ONE and sum(size for size, _ in found[:2]) < NEED_TWO:
-        return []
-    return [p for _, p in found[:1 if found[0][0] >= NEED_ONE and (len(found) < 2 or found[1][0] < .6) else 2]]
+def together(item_id, others):
+    """False when nobody can or does own this item together with one of the others."""
+    if MODEL:
+        return MODEL.fits(item_id, others)
+    return not any(item_id in g and g & set(others) for g in GROUPS)
 
 
-def lane_points(item_id, item, lane, style, safe):
-    """Points for how your lane goes. Yields (points, sentence or None). safe: you already own a protecting item."""
-    push, rival = lane["level"], lane["rival"]
-    if not push:
-        return
-    size = abs(push)
-    if item_id in NEEDS_KILLS:
-        yield (-18 if push < 0 else 8) * size * NEEDS_KILLS[item_id], "grows with kills, and you are ahead"
-    resists = {"attack": bool(item["armor"]), "magic": bool(item["mr"])}
-    helps = resists.get(lane["damage"], False)
-    carry = style not in ("tank", "fighter", "enchanter")
-    if push < 0:
-        # Behind: things you can finish sooner, and things that keep you alive.
-        saves = helps or item_id in LIFESAVERS and not any(resists.values())
-        yield clamp((2900 - item["gold"]) / 100 * (.75 if saves else 1.5) * size, -14, 9), None
-        if saves:
-            points = (15 if carry else 9 if style == "enchanter" else 7) * size
-            if item_id == 3139:
-                points /= 2  # Mercurial Scimitar is mainly against crowd control.
-            yield points * (.3 if safe and carry else 1), f"helps you survive {rival}, who is ahead of you"
-        elif item["hp"] >= 300 and carry:
-            yield 3 * size, None
-    else:
-        # Ahead: damage ends the game sooner. Only defend against someone who can still kill you.
-        if carry and (item["armor"] or item["mr"]):
-            yield -5 * size, None
-        elif item["ad"] >= 50 or item["ap"] >= 80 or item["crit"]:
-            yield 4 * size, None
+def often(size):
+    """A logarithm in words: "1.4 times as often"."""
+    return f"{exp(size):.1f} times as often"
 
 
 # ---------- Suggestions ----------
@@ -609,27 +555,67 @@ def needs_part(item_id, part, items):
     return any(int(p) == part or needs_part(p, part, items) for p in items.get(str(item_id), {}).get("from", []))
 
 
+def ways_to_buy(item, pool, items):
+    """Every way to buy this item or only parts of it, as lists of items. pool: the parts you own that are not counted yet."""
+    if item in pool:
+        pool.remove(item)
+        return [[]]
+    found = [[]]
+    for part in (int(p) for p in items[str(item)]["from"] if str(p) in items):
+        found = [one + two for one in found for two in ways_to_buy(part, pool, items)]
+    return [*found, [item]]
+
+
+def buy(some, own, items):
+    """Buy these one after the other, the expensive ones first, like the shop counts it: (gold, what you own after that)."""
+    pool, paid = list(own), 0
+    for item in sorted(some, key=lambda i: -items[str(i)]["gold"]):
+        cost, used = cost_left(item, pool, items)
+        paid += cost
+        for part in used:
+            pool.remove(part)
+        pool.append(item)
+    return paid, pool
+
+
+def slots(pool, items):
+    return len([i for i in pool if items[str(i)]["gold"]])
+
+
+def best_parts(item_id, owned_ids, items, gold, extra=(), most=6):
+    """What to buy for an item with this gold: (items, gold spent, gold left to pay), or None. extra is bought as well.
+
+    The most gold goes into the item, and a finished part may cost WHOLE of its price more. Checked with 2,803 visits to the shop in
+    real games: in 85 of 100 these are exactly the parts the player bought.
+    """
+    fits = []
+    for some in ways_to_buy(item_id, list(owned_ids), items):
+        paid, pool = buy([*some, *extra], owned_ids, items)
+        if paid <= gold and slots(pool, items) <= most:
+            left = 0 if item_id in some else cost_left(item_id, pool, items)[0]
+            whole = sum(items[str(i)]["gold"] for i in some if items[str(i)]["from"])
+            fits.append((left - WHOLE * whole, len(some), left, paid, some))
+    if not fits:
+        return None
+    *_, left, paid, some = min(fits)
+    return sorted(some, key=lambda i: -items[str(i)]["gold"]), paid, left
+
+
 def next_part(item_id, owned_ids, items, gold):
-    """The most expensive part of the item you can afford right now."""
-    pool, choices = list(owned_ids), []
-
-    def walk(i):
-        for part in items.get(str(i), {}).get("from", []):
-            part = int(part)
-            if part in pool:
-                pool.remove(part)
-                continue
-            if str(part) in items:
-                price, _ = cost_left(part, pool, items)
-                if price <= gold:
-                    choices.append((price, part))
-                walk(part)
-
-    walk(item_id)
-    return max(choices)[1] if choices else None
+    """The biggest part that is worth buying right now, or None."""
+    found = best_parts(item_id, owned_ids, items, gold, most=99)
+    return found[0][0] if found and found[0] else None
 
 
 KNOWN = set(ABOUT) | set(builds.ITEMS.values())  # Every item we can suggest.
+
+
+def use_model(model):
+    """From now on the suggestions use what was learned. New items that players build are known then, too."""
+    global MODEL
+    MODEL = model
+    if model:
+        KNOWN.update(model.items)
 
 
 def choices_for(key, items, map_number=11, role=None):
@@ -657,30 +643,14 @@ def advise(game, items, champions):
         p["weight"] = (p["strength"] / average) ** 1.5 * (1 + .12 * min(3, p["killed_me"]))  # Who kills you matters more.
         p["threat"] = p["weight"] * DAMAGE_ROLE.get(p["style"], 1)
 
-    def average_of(stat):
-        return sum(p[stat] * p["weight"] for p in enemies) / sum(p["weight"] for p in enemies)
-
     threat = sum(p["threat"] for p in enemies)
-    ad = sum(p["threat"] * p["ad_share"] for p in enemies) / threat
-    ap = 1 - ad
-    by_threat = sorted(enemies, key=lambda p: -p["threat"])
-    top_ad = [p for p in by_threat if p["ad_share"] > .6]
-    top_ap = [p for p in by_threat if p["ad_share"] < .4]
-    healers = [p for p in enemies if p["heals"]]
+    ad = sum(p["threat"] * p["ad_share"] for p in enemies) / threat 
+    healers = [p for p in enemies if heal_size(p) >= .5]
     bulky = [p for p in enemies if p["bonus_hp"] >= 700 and p["strength"] >= average * .85]
     heal_need = sum(p["weight"] * heal_size(p) for p in healers)
     healers.sort(key=lambda p: -p["weight"] * heal_size(p))
     ally_wounds = [p for p in game["my_team"] if not p["me"]
                    and any(items[str(i)]["wounds"] for i in p["ids"] if str(i) in items)]
-    shielders = [p for p in enemies if p["key"].lower() in SHIELDERS]
-    lockers = [p for p in enemies if p["key"].lower() in HEAVY_CC]
-    attackers = [p for p in by_threat if p["style"] in AUTO_ATTACKERS]
-    critters = [p for p in enemies if p["crit"] >= .25]
-    armor, mr, bonus_hp = average_of("armor"), average_of("mr"), average_of("bonus_hp")
-    most_armor = max(enemies, key=lambda p: p["armor"])
-    most_mr = max(enemies, key=lambda p: p["mr"])
-    most_hp = max(enemies, key=lambda p: p["bonus_hp"])
-
     owned_ids = [i for i in me["ids"] if str(i) in items]
     finished = {UPGRADED.get(i, i) for i in owned_ids}
     style, key = me["style"], me["key"].lower()
@@ -693,24 +663,23 @@ def advise(game, items, champions):
     done = len(built)
 
     # The build to follow. Your own saved games replace the order of the list once there are enough of them.
-    build, match, others, instead_of = follow_build(builds.for_champion(key, me["role"]), built, chosen, items, game["map"], push)
+    build, match, others = follow_build(builds.for_champion(key, me["role"]), built, chosen, items, game["map"])
     games = game.get("games") or []  # Real games of your champion in every role.
     role = me["role"] if me["role"] in builds.ROLES else builds.MAIN_ROLE.get(key)
     level = lane["level"] if lane and done else None  # The first item is the same in every lane.
     real = real_next([g for g in games if g["role"] == role], built, level)
     if not real["enough"]:
         real = None
+    # A handful of odd games never makes an item normal, in no role and however few games there are with exactly your items.
+    ever = Counter(i[0] for g in games for i in g["items"])
+    rare = {i for i in ever if ever[i] < max(2, RARE * len(games))} if len(games) >= SEEN_ENOUGH else set()
     order = [i for i in build["items"] if i not in finished] if build else []
     also_first = [b["items"][0] for b in others if b["items"][0] not in finished and b["items"][0] != order[0]] if order and not done else []
     if real:
-        order = [i for i in real["order"] if i not in NEVER and real["items"][i][0] >= max(2, .04 * real["total"])]
+        order = [i for i in real["order"] if i not in NEVER | rare and real["items"][i][0] >= max(2, .04 * real["total"])]
         if not done:
             order = [i for i in order if i not in NEVER_FIRST]
-            if key in MY_FIRST:
-                order = [MY_FIRST[key]] + [i for i in order if i != MY_FIRST[key]]
             also_first, order = order[1:3], order[:1] or [build["items"][0]]
-    elif order and not done and MY_FIRST.get(key, order[0]) != order[0]:
-        also_first, order = [order[0]], [MY_FIRST[key], *(i for i in order if i != MY_FIRST[key])]
     # What champ select told you stays the plan, so the match does not begin with something else.
     plan = game.get("plan")
     plan = plan if plan and plan["key"] == key and plan["first"] not in finished - built else None
@@ -727,27 +696,24 @@ def advise(game, items, champions):
     # What people really build on your champion. Everything else needs a good reason in this match.
     seen_all = seen_items(games, role, done)
     normal = usual | {i for b in builds.BUILDS_OF.get(key, ()) for i in b["items"]} | {
-        i for i, share in seen_all["share"].items() if share >= SEEN_SHARE and seen_all["times"][i] >= 2}
+        i for i, share in seen_all["share"].items() if share >= SEEN_SHARE and seen_all["times"][i] >= 2 and i not in rare}
     for_most = set(FOR_MOST[kind]) if champions.get(key, {}).get("mana", True) else set(FOR_MOST[kind]) - NEEDS_MANA
     if seen_all["total"] < SEEN_ENOUGH:
         normal |= for_most
     counted, total = (seen_all["built"], seen_all["far"]) if seen_all["far"] >= FAR_ENOUGH else (seen_all["times"], seen_all["total"])
-    allowed = (normal | for_most | WOUND_ITEMS[style] | set(seen_all["times"])) & KNOWN - NEVER
-    if key in NEVER_BURN:
-        allowed -= BURN_ITEMS
-        order, also_first = [i for i in order if i in allowed], [i for i in also_first if i in allowed]
-    # Zhonya's Hourglass and Banshee's Veil only when somebody makes them necessary, or when you have started to build them.
-    stasis, veil = reasons_for(STASIS_NEED, enemies, lane), reasons_for(SHIELD_NEED, enemies, lane)
-    for item_id, needed_now in ((3157, stasis or key in STASIS_CHAMPIONS), (3102, veil or ap > .66)):
-        if not needed_now and str(item_id) in items and items[str(item_id)]["gold"] - cost_left(item_id, owned_ids, items)[0] < BIG_PART:
-            allowed.discard(item_id)
-            order, also_first = [i for i in order if i != item_id], [i for i in also_first if i != item_id]
-            planned = [i for i in planned if i != item_id]
+    allowed = (normal | for_most | set(seen_all["times"])) & KNOWN - NEVER
+    # What all real players change because of these enemies, your lane, your rune and the items you have.
+    strong = {p["key"].lower(): clamp(p["weight"], .5, 1.6) for p in enemies}
+    rival_key, state = lane["key"].lower() if lane else None, push if done else 0  # The first item is the same in every lane.
+
+    theirs = [UPGRADED.get(i, i) for p in enemies for i in p["ids"] if UPGRADED.get(i, i) in KNOWN]  # What they have finished.
+
+    def learned(item_id):
+        return MODEL.effect(item_id, key, strong, rival_key, built, me.get("keystone_id", 0), state, theirs) if MODEL else (0, {}, {})
     if chosen:
         allowed.add(chosen)
 
     has_wounds = any(items[str(i)]["wounds"] for i in owned_ids)
-    small_wounds = [i for i in owned_ids if items[str(i)]["wounds"] and i not in KNOWN]
 
     wound_points, wound_note = judge_healing(heal_need, healers, ally_wounds, style, done, has_wounds)
     cheap = items.get(str(ANTI_HEAL.get(style, ORB)))
@@ -761,91 +727,40 @@ def advise(game, items, champions):
     rest = {i: FOR_MOST[kind][i] * (.2 if i in LATE and done < 2 else 1) for i in for_most - finished - set(guide)}
     guide.update({i: .2 * weight / sum(rest.values()) for i, weight in rest.items()})
     chance = chances(games, role, built, level, guide)
-    if style in MARKSMEN:
-        # Mortal Reminder and Lord Dominik's Regards do the same job, so the healing decides between them. In real games
-        # marksmen take Mortal Reminder in 1 of 9 cases without healing, in 1 of 3 with some, and in 2 of 3 with a lot.
-        both = chance.get(3033, 0) + chance.get(3036, 0)
-        chance[3033] = both * (.8 if small_wounds else .11 if wound_points <= 0 else .33 if heal_need < 2 else .67)
-        chance[3036] = both - chance[3033]
+    if not chosen or chosen not in ONLY_WHEN_NEEDED:
+        for item_id in ONLY_WHEN_NEEDED if MODEL else ():
+            needed_now = sum(size for against in learned(item_id)[1:] for size in against.values()) >= NECESSARY or chance.get(item_id, 0) >= OFTEN
+            if not needed_now and str(item_id) in items and items[str(item_id)]["gold"] - cost_left(item_id, owned_ids, items)[0] < BIG_PART:
+                allowed.discard(item_id)
+                order, also_first = [i for i in order if i != item_id], [i for i in also_first if i != item_id]
+                planned = [i for i in planned if i != item_id]
     best_chance = max((share for i, share in chance.items() if i in allowed), default=0)
-    squishy = {"tank": 1 if me["role"] == "Support" else 1.25, "fighter": .9, "battlemage": .75}.get(style, .6)
-    # One item that keeps you alive is usually enough for a carry who is behind.
-    guard = "armor" if lane and lane["damage"] == "attack" else "mr"
-    safe = any(i in LIFESAVERS or items[str(i)][guard] >= 35 for i in built if str(i) in items)
-
     scored, spare = [], []
     for item_id in sorted(allowed):
         item = items.get(str(item_id))
         if not item or not item["buy"] or str(game["map"]) not in item["maps"] or item_id in finished:
             continue
-        if any(item_id in g and g & finished for g in GROUPS):
+        if not together(item_id, finished) or not done and item_id in NEVER_FIRST and item_id != chosen:
             continue
         reasons, place = [], order.index(item_id) if item_id in order else None  # Its place in the usual build.
         fit = 100 + CHANCE_STEP * log((chance.get(item_id, 0) + .004) / (best_chance + .004))
-        start, needed = fit, 0  # Points for what the enemies do.
-
-        def add(rule, points, text=None):
-            nonlocal fit, needed
-            points *= STRENGTH[rule]
-            fit += points
-            if text and points >= 3:
-                reasons.append((points, text))
-                needed += points
-
-        if item["armor"]:
-            points = clamp(75 * (ad - .45), -28, 34) * min(1.3, item["armor"] / 50) * squishy
-            fed = top_ad and top_ad[0]["strength"] > average * 1.15
-            add("armor", points + (6 if fed and ad > .4 else 0),
-                f"armor against {listing(top_ad)}" if top_ad else None)
-        if item["mr"]:
-            points = clamp(75 * (ap - .45), -28, 34) * min(1.3, item["mr"] / 50) * squishy
-            fed = top_ap and top_ap[0]["strength"] > average * 1.15
-            add("magic resist", points + (6 if fed and ap > .4 else 0),
-                f"magic resist against {listing(top_ap)}" if top_ap else None)
-        if style in ("mage", "battlemage", "aphit", "enchanter"):
-            if item_id == 3157:
-                add("untouchable", clamp((ad - .6) * 150, 0, 22) * (.3 if style == "enchanter" else 1))
-                if stasis:
-                    fit, needed = fit + 16, needed + NEEDED_NEW
-                    reasons.append((50, f"you need it against {listing(stasis)}: you are untouchable while their burst is on you"))
-            if item_id == 3102:
-                add("spell shield", clamp((ap - .6) * 110, 0, 16))
-                if veil:
-                    fit, needed = fit + 8, needed + NEEDED_NEW
-                    reasons.append((40, f"blocks the ability with which {listing(veil)} {'catches' if len(veil) == 1 else 'catch'} you"))
-        if item["wounds"]:
-            text = f"cuts the healing of {listing(healers)}" if healers else None
-            if style in MARKSMEN:  # The healing has already decided how likely Mortal Reminder is.
-                if done < 2:
-                    add("healing", -40)
-                elif text and (wound_points > 0 or small_wounds):
-                    reasons.append((20, text))
-            elif any(needs_part(item_id, i, items) for i in small_wounds):
-                add("healing", clamp(heal_need * 9, 0, 30), text)
-            elif wound_points > 0:  # Mages nearly never finish their item in real games, because the orb is enough.
-                add("healing", wound_points * {"tank": .5, "fighter": .5, "lethality": .5}.get(style, 1), text)
-            elif style not in ("tank", "fighter"):  # Thornmail and Chainsword are normal choices for them.
-                add("healing", wound_points)
-        if item["armor_pen"]:
-            add("armor penetration", clamp((armor - 85) * .6, -18, 44) * item["armor_pen"] / 35,
-                f"gets through armor: {most_armor['champion']} has {most_armor['armor']:.0f} from {most_armor['sources']}")
-        if item["magic_pen"]:
-            add("magic penetration", clamp((mr - 55) * .8, -14, 38) * item["magic_pen"] / 40,
-                f"gets through magic resist: {most_mr['champion']} has {most_mr['mr']:.0f} from {most_mr['sources']}")
-        if item_id in (3153, 6653, 3036):
-            add("high health", clamp((bonus_hp - 450) * .025, -6 if place is None else 0, 18) + (14 if len(bulky) >= 2 else 0),
-                f"strong against the high health of {listing(bulky)}" if len(bulky) >= 2 else f"strong against high health like {most_hp['champion']}")
-        if item["tenacity"]:
-            add("tenacity", clamp(len(lockers) * 6 - 4, 0, 18), f"shortens crowd control from {listing(lockers)}" if lockers else None)
-        if item_id in (3139, 3222):
-            add("crowd control", clamp(len(lockers) * 7 - 4, 0, 22), f"removes crowd control from {listing(lockers)}" if lockers else None)
-        if item_id == 6695 and shielders:
-            add("shields", 16 * len(shielders), f"weakens shields from {listing(shielders)}")
-        if item_id == 3143 and critters:
-            add("crits", 9 * len(critters), f"reduces crits from {listing(critters)}")
-        if lane:
-            for points, text in lane_points(item_id, item, lane, style, safe):
-                add("lane", points, text)
+        change, alone, answers = learned(item_id)
+        fit += CHANCE_STEP * change
+        because = sorted(((size, e) for e, size in alone.items() if size >= log(1.12)), reverse=True)[:2]
+        if because:
+            names = " and ".join(champions[e]["name"] if e in champions else e for _, e in because)
+            reasons.append((20 + 60 * because[0][0], f"players build it {often(because[0][0])} against {names}" if len(because) == 1 else
+                            f"players build it more often against {names} ({exp(because[0][0]):.1f} and {exp(because[1][0]):.1f} times)"))
+        theirs_most = max(answers, key=answers.get, default=None)
+        if theirs_most and MODEL.times(item_id, "item", theirs_most) >= 1.15 and str(theirs_most) in items:
+            has = next(p["champion"] for p in enemies if any(UPGRADED.get(i, i) == theirs_most for i in p["ids"]))
+            size = MODEL.times(item_id, "item", theirs_most)
+            reasons.append((20 + 60 * log(size), f"built {size:.1f} times as often when an enemy has {items[str(theirs_most)]['name']}, like {has} now"))
+        if MODEL and state:
+            in_lane = MODEL.times(item_id, "lane", (state > 0) - (state < 0))
+            if in_lane >= 1.1:
+                reasons.append((18, f"built {in_lane:.1f} times as often {'ahead' if state > 0 else 'behind'} in lane"))
+        now = chance.get(item_id, 0) * exp(change)  # How likely it is in this match.
 
         plain = fit
         name, counted_as = me["champion"], build["role"] if build else None
@@ -858,21 +773,17 @@ def advise(game, items, champions):
         else:
             seen = f"usual first item for {name}{as_role}" if not done else f"usually built next on {name}{as_role}"
         if not done and place == 0:
-            # Far above everything else, unless it only protects against damage the enemies hardly deal.
-            useless = bool(item["armor"]) != bool(item["mr"]) and (ap if item["armor"] else ad) > .7
-            fit = plain - start + (116 if useless else 200)
             also = [items[str(i)]["name"] for i in also_first if str(i) in items]
             text = seen or f"your own first item for {name}"
-            if instead_of and not real:
-                text = f"you are behind, and {items[str(instead_of)]['name']} needs kills, so this first item is safer"
-            elif also and not real:
+            if also and not real:
                 text += f" ({' or '.join(also)} also works)"
             reasons.append((60, text))
         elif not done and item_id in also_first:
-            fit = plain - start + 122 - 4 * also_first.index(item_id)
             reasons.append((58, seen if real else f"other good first item for {name}"))
         elif place is not None:
             reasons.append((30 if real else 4, seen if done or real else f"usually built later on {name}"))
+        if plan and not done and item_id == plan["first"]:
+            fit += 30  # Champ select has told you this one.
         if item_id in planned:
             fit += PLANNED[min(planned.index(item_id), len(PLANNED) - 1)]
             reasons.append((29, "planned in champ select" if plan.get("select") else "fits these enemies"))
@@ -882,8 +793,7 @@ def advise(game, items, champions):
         elif place is None and item_id not in also_first and item_id in for_most:
             reasons.append((1, f"many {STYLE_WORDS[kind]} build it"))
         found = {"id": item_id, "name": item["name"], "base": fit, "plain": plain, "why": reasons}
-        enough = NEEDED if seen_all["times"].get(item_id) else NEEDED_NEW
-        (scored if item_id == chosen or item_id in normal or needed >= enough else spare).append(found)
+        (scored if item_id == chosen or item_id in normal or now >= SEEN_SHARE and item_id not in rare else spare).append(found)
     if len(scored) < 2:  # Nearly everything normal is owned already.
         scored += sorted(spare, key=lambda f: -f["base"])[:2 - len(scored)]
 
@@ -911,12 +821,14 @@ def advise(game, items, champions):
     pool, options, big_used = list(owned_ids), [], set()
     first_round = sorted((with_parts(s, pool) for s in scored), key=lambda s: -s["score"])
     while len(options) < 3:
+        # Once you have started to build option 1, the others have to go with it. Before that they may be instead of it.
+        begun = options and options[0]["saved"] >= BIG_PART
         ranked = [with_parts(s, pool) for s in scored
                   if s["id"] not in {o["id"] for o in options}
                   and not any(needs_part(s["id"], part, items) and part not in pool for part in big_used)
-                  and not (s["id"] in MANA_ITEMS and any(o["id"] in MANA_ITEMS for o in options) and s["id"] not in also_first
+                  and not (begun and s["id"] in MANA_ITEMS and any(o["id"] in MANA_ITEMS for o in options) and s["id"] not in also_first
                            and not (options and options[0]["id"] in also_first and s["id"] in order))
-                  and not any(s["id"] in g and any(o["id"] in g for o in options) for g in GROUPS)]
+                  and (not begun or together(s["id"], {o["id"] for o in options}))]
         if not ranked:
             break
         ranked.sort(key=lambda s: -s["score"])
@@ -946,31 +858,24 @@ def advise(game, items, champions):
     if not any(items[str(i)]["boots"] and i != 1001 for i in owned_ids) and own_boots != 0:
         fixed = own_boots or OWN_BOOTS.get(key)
         choice, why = fixed or BASE_BOOTS[style], "usual boots for " + me["champion"] if fixed else "best fit for how your champion plays"
-        needs_defense = style in ("tank", "fighter", "enchanter", "battlemage", "lethality")
-        limit = (3 if fixed else 2) if needs_defense else 4
-        if len(lockers) >= limit and ap > .3 or needs_defense and ap > (.76 if fixed else .68):
-            choice, why = 3111, f"magic resist and less crowd control from {listing(lockers or top_ap)}"
-        elif needs_defense and ad > (.72 if fixed else .55) and attackers:
-            choice, why = 3047, f"blocks attack damage from {listing(attackers)}"
-        elif needs_defense and push < 0 and lane["damage"] != "mixed" and (lane["attacks"] or lane["damage"] == "magic"):
-            choice, why = (3111, "magic resist") if lane["damage"] == "magic" else (3047, "blocks attack damage")
-            why += f" against {lane['rival']}, who is ahead of you"
+        found = MODEL.best_boots(key, role, strong) if MODEL else None
+        if found and str(found[0]) in items:
+            choice, many, whole, against = found
+            why = f"{many} of {whole} real {me['champion']} players took them"
+            most = max(against, key=against.get, default=None)
+            if most and against[most] >= 1.12:
+                why += f", and {against[most]:.1f} times as many against {champions[most]['name'] if most in champions else most}"
         if str(choice) in items:
             left, _ = cost_left(choice, owned_ids, items)
             boots = {"id": choice, "name": items[str(choice)]["name"], "left": left, "reason": why}
 
     health_note = None
     if len(bulky) >= 2:
-        answer = 6653 if style in ("mage", "battlemage", "aphit") and key in BURN_CHAMPIONS else HEALTH_ITEMS.get(style)
-        if answer and any(answer in g and g & finished for g in GROUPS):
-            answer = None
-        if answer in finished:
-            health_note = f"{listing(bulky)}. Your {items[str(answer)]['name']} is good against them"
-        elif answer in normal and str(answer) in items:
-            health_note = f"{listing(bulky)}. {items[str(answer)]['name']} is good against them"
-        elif style in ("mage", "battlemage", "aphit"):
-            health_note = f"{listing(bulky)}. Burn items like Liandry's do not suit {me['champion']}"
-
+        # The item that players of your champion build, and that everybody builds more often against exactly these enemies.
+        size = {i: sum(MODEL.effects["enemy"].get(f"{i} {p['key'].lower()}", 0) for p in bulky) for i in normal if str(i) in items} if MODEL else {}
+        answer = max(size, key=size.get, default=None)
+        if answer and size[answer] >= log(1.12) and together(answer, finished - {answer}):
+            health_note = f"{listing(bulky)}. {'Your ' if answer in finished else ''}{items[str(answer)]['name']} is good against them"
     after = [i for i in (plan["behind" if push < 0 else "ahead" if push > 0 else "even"] if plan and not done else ()) if i in allowed]
     return {"after": after, "from_select": bool(plan and plan.get("select") and not done), "health": health_note, "options": [] if done >= 6 else options, "boots": boots, "healing": wound_note, "full": done >= 6,
             "damage": "mostly physical" if ad > .62 else "mostly magic" if ad < .38 else "a mix of physical and magic",

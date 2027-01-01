@@ -15,7 +15,7 @@ FOLDER = Path(__file__).resolve().parent.parent
 PAGE = "https://github.com/Nejc602/First-Back"
 ADDRESS = PAGE + ".git"
 NAME, EMAIL = "Nejc602", "153195736+Nejc602@users.noreply.github.com"  # GitHub's own address for this account.
-PRIVATE = re.compile(r"riot_key|settings\.json|match_history.*\.json|rank_history|progress\.json|real_games\.db|error_log|items_cache|patch_changes|shared_games|^profiles/|^games/|^pictures/")
+PRIVATE = re.compile(r"riot_key|settings\.json|match_history.*\.json|rank_history|progress\.json|real_games\.db|error_log|items_cache|patch_changes|item_model|shared_games|^profiles/|^games/|^pictures/")
 OLD = ("windows-build", "pictures-of-the-test")  # Branches from the first tests. Nobody needs them any more.
 GIT = next((place for place in (r"C:\Program Files\Git\cmd\git.exe",) if Path(place).exists()), "git")
 

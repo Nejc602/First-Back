@@ -14,6 +14,7 @@ The name comes from the first time you go back to base in a match: the moment wh
 **In the match**
 - Reads every player's items, level, kills, deaths, assists and CS, and works out how strong everybody is.
 - Shows 2 to 3 items to build next, each with a short reason. The strongest enemies count most.
+- Learns its items from real games: what players of your champion build next with your items and your rune, and what they build more often against each enemy.
 - Zhonya's Hourglass and Banshee's Veil only come up when an enemy makes them necessary.
 - Shows the rank of your enemies, how their last games went, and what they are good and bad at. You can turn this off in **My champions**.
 - You decide: pick another item, and the app works with your choice.

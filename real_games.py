@@ -256,6 +256,14 @@ def games_of(champion, role, patch):
              "items": [tuple(i) for i in json.loads(items)]} for played, win, rival, rune, boots, items, enemies in found], patch
 
 
+def count_builds(patch):
+    """How many builds of this patch are saved."""
+    if not have_games():
+        return 0
+    with closing(reading()) as db:
+        return db.execute("SELECT COUNT(*) FROM builds WHERE patch = ?", (patch,)).fetchone()[0]
+
+
 def backs_of(champions, role):
     """The newest first backs of these champions in this role."""
     if not have_games() or not champions:

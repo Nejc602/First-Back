@@ -23,6 +23,7 @@ from pathlib import Path
 
 VERSION = "1.2"
 NEWS = (
+    "Smarter items: the suggestions are learned from real games of this patch, for your champion, your rune, your items and every enemy. A new patch or new games change them by themselves.",
     "First back: two or three ways to spend your gold, from what real players of your champion bought with the same gold. It gets better with every game that is read.",
     "Your plan: as soon as your champion is locked in, you see what to look out for, what you build first and your goal on one screen.",
     "What to watch in the replay: the exact times of your most expensive deaths, and what to look at there.",
