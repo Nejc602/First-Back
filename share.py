@@ -152,7 +152,7 @@ class Share(tk.Toplevel):
         b.put(178, y + 99, f"Place {g['place']} of {g['players']} in this game", "small", "quiet")
         y += 138
         tiles = [(f"{g['kills']} / {g['deaths']} / {g['assists']}", "Kills, deaths, assists"), (f"{g['farm']}", f"CS, {g['farm_min']:.1f} per minute"),
-                 (f"{g['damage']:,}", f"Damage, {g['damage_share']:.0%} of the team"), (f"{g['fights']:.0%}", "Part of the team's kills"), (g["vision"], "Vision score")]
+                 (f"{g['damage']:,}", f"Damage, {g['damage_share']:.0%} of team"), (f"{g['fights']:.0%}", "Part of the team's kills"), (g["vision"], "Vision score")]
         space = (WIDE - 88 + 10) / len(tiles)
         for n, (number, words) in enumerate(tiles):
             b.card(44 + space * n, y, space - 10, 66, 10, "panel")

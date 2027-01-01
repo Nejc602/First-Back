@@ -91,6 +91,8 @@ class SelectPage:
         if me["locked"] and key and role and not select["aram"]:
             others = [(e["champion"], e["role"]) for e in select["enemies"] if e["champion"] != select["rival"]]
             game_plan.remember(app, key, role, select["rival"], others)
+        elif select["aram"] and not app.use_sample:
+            app.before = None  # There is no lane to plan for.
         x, wide = b.column()
         if self.choosing:
             b.button(x, 26, "Back", lambda: self.choose(None), "plain", "back")
