@@ -23,7 +23,7 @@ from pathlib import Path
 
 VERSION = "1.2"
 NEWS = (
-    "First back: two or three ways to spend your gold, all on the way to your item, with what is left to pay.",
+    "First back: two or three ways to spend your gold, the one that fits your lane first. Dark Seal on mages, anti-heal against Warwick, armor against Zed.",
     "Your plan: as soon as your champion is locked in, you see what to look out for, what you build first and your goal on one screen.",
     "What to watch in the replay: the exact times of your most expensive deaths, and what to look at there.",
     "Share: one game as a picture to copy into Discord or to save.",

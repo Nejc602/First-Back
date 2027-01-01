@@ -159,7 +159,7 @@ class MatchPage:
         return y + high
 
     def shopping(self, b, x, y, wide, game):
-        """What your gold buys right now: two or three ways to spend it, all on the way to your item."""
+        """What your gold buys right now: two or three ways to spend it, the one that fits your lane best first."""
         items = self.app.info["items"]
         found = shopping.baskets(game, items)
         if not found:
@@ -180,7 +180,7 @@ class MatchPage:
             left, room = x + 24 + space * n, space - 20
             if n:
                 b.line(left - 12, y + 4, left - 12, y + 112)
-            b.put(left, y + 14, option["title"], "strong")
+            b.put(left, y + 14, option["title"], "strong", "gold" if not n and len(some) > 1 else "text", width=room - 80)
             b.put(left + room, y + 14, f"{option['cost']:,} gold", "label", "gold", "e")
             counted = {item: option["buy"].count(item) for item in dict.fromkeys(option["buy"])}
             for m, (item, many) in enumerate(list(counted.items())[:6]):
@@ -193,6 +193,9 @@ class MatchPage:
             a = b.write(left, y + 76, f"{left_text} You keep {option['rest']:,}.", "small", "text", room)
             ends.append(b.write(left, a + 3, option["why"], "small", "quiet", room))
         end = max(ends) + 16
+        if found["tip"]:
+            b.put(x + 24, end + 8, f"{found['tip'][1]:,} gold more, and you could buy {found['tip'][0]}, which fits this lane.", "small", "gold")
+            end += 22
         b.card(x, top, wide, end - top, 12, "panel", under=start)
         return end + 14
 
