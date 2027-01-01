@@ -347,6 +347,7 @@ class App:
         self.games, self.shown_games, self.version = match_history.load_games(), [], 0
         self.history_results, self.history_wake, self.history_note = queue.Queue(), threading.Event(), LOADING
         self.own_found, self.ids_before, self.lane_cache = queue.Queue(), None, {}
+        self.back_cache = {}
         self.steals, self.last_steals = [], (0, [])  # Seconds of the running match, and of the one that just ended.
         # The key is not None at first, so the scores are worked out once after every start.
         self.my_rank, self.compared, self.standard_key = real_games.rank_of(match_history.my_tier()), 0, "new"
@@ -747,7 +748,7 @@ class App:
     def new_shared_games(self):
         """Fresh games for everybody arrived. Everything that is worked out from real games is looked up again."""
         self.shared_seen = self.shared.count
-        self.real_cache, self.lane_cache, self.same_cache, self.averages = {}, {}, {}, {}
+        self.real_cache, self.lane_cache, self.same_cache, self.averages, self.back_cache = {}, {}, {}, {}, {}
         self.ranks_read, self.played_cache, self.compared = (0, {}), None, 0
         if self.reader:
             try:
@@ -1169,6 +1170,23 @@ class App:
         saved = self.real_cache.get((key.lower(), role))
         if not saved or time.time() - saved[0] > (15 if self.reader.reading.is_set() else 60):
             saved = self.real_cache[key.lower(), role] = (time.time(), real_games.games_of(key, role, self.reader.patch))
+        return saved[1]
+
+    def backs_of(self, key, role):
+        """(first backs of this champion in this role, those of champions that play alike), read again after 60 seconds at most."""
+        key = key.lower()
+        if not self.reader or role not in champ_select.ROLES or key not in self.champions:
+            return [], []
+        saved = self.back_cache.get((key, role))
+        if not saved or time.time() - saved[0] > 60:
+            style = champ_select.style_of(key, self.champions)
+            alike = [k for k in self.champions if k != key and champ_select.style_of(k, self.champions) == style]
+            try:
+                found = real_games.backs_of([key], role), real_games.backs_of(alike, role)
+            except real_games.sqlite3.Error as error:  # The suggestions also work without them.
+                write_error(type(error), error, error.__traceback__)
+                found = [], []
+            saved = self.back_cache[key, role] = (time.time(), found)
         return saved[1]
 
     def lanes_of(self, role):

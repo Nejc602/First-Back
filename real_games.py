@@ -29,6 +29,7 @@ from contextlib import closing
 from pathlib import Path
 
 import ai_score
+import early_buys
 import item_logic
 import match_history
 
@@ -36,7 +37,7 @@ FOLDER = Path(__file__).resolve().parent
 KEY_FILE = FOLDER / "riot_key.txt"
 DATA_FILE = FOLDER / "real_games.db"
 SHARED_FILE = FOLDER / "shared_games.db"  # The games that everybody gets, see shared.py.
-DATA_VERSION = 4
+DATA_VERSION = 5
 ADDRESS = "https://{}.api.riotgames.com"
 
 SERVERS = {  # Name: where ranked players are listed, where their games are.
@@ -148,7 +149,13 @@ TABLES = (
     # Both teams every five minutes and who won, to check what a lead is worth.
     "CREATE TABLE IF NOT EXISTS leads (patch TEXT, rank TEXT, minute INTEGER, gold INTEGER, xp INTEGER, towers INTEGER, dragons INTEGER, "
     "chance INTEGER, win INTEGER)",
+    # What everybody started with and bought on the first back: early_buys.py.
+    "CREATE TABLE IF NOT EXISTS backs (patch TEXT, champion TEXT, role TEXT, rival TEXT, win INTEGER, start TEXT, buy TEXT, at INTEGER, spent INTEGER, "
+    "died INTEGER)",
+    "CREATE INDEX IF NOT EXISTS by_back ON backs (champion, role)",
 )
+BACK_PARTS = ("champion", "role", "rival", "win", "start", "buy", "at", "spent", "died")
+BACKS_USED = 3000  # The newest ones of a champion.
 PLAYER_PARTS = ("role", "champion", "win", "minutes", *match_history.PEOPLE[3:])
 ALL_NUMBERS = "caught IS NOT NULL"  # Players that were read with every number. Older versions of the app knew fewer.
 
@@ -177,7 +184,7 @@ def database():
     return db
 
 
-SHARED_TABLES = ("games", "builds", "lanes", "players")
+SHARED_TABLES = ("games", "builds", "lanes", "players", "backs")
 SHARED_OVERLAP = .5  # When you have read so many of the shared games yourself, they are yours already, and yours count alone.
 
 
@@ -196,6 +203,8 @@ def reading():
             if theirs and both < SHARED_OVERLAP * theirs:
                 for table in SHARED_TABLES:
                     columns = ", ".join(row[1] for row in db.execute(f"PRAGMA shared.table_info({table})"))
+                    if not columns:
+                        continue  # Shared games from before this was saved.
                     number = ", rowid AS rowid" if table == "players" else ""
                     db.execute(f"CREATE TEMP VIEW {table} AS SELECT {columns}{number} FROM main.{table} UNION ALL "
                                f"SELECT {columns}{', -rowid AS rowid' if number else ''} FROM shared.{table}")
@@ -245,6 +254,17 @@ def games_of(champion, role, patch):
                            (*who, patch)).fetchall()
     return [{"role": played, "win": bool(win), "rival": rival, "rune": rune, "boots": boots, "enemies": enemies.split(","),
              "items": [tuple(i) for i in json.loads(items)]} for played, win, rival, rune, boots, items, enemies in found], patch
+
+
+def backs_of(champions, role):
+    """The newest first backs of these champions in this role."""
+    if not have_games() or not champions:
+        return []
+    with closing(reading()) as db:
+        rows = db.execute(f"SELECT {', '.join(BACK_PARTS)} FROM backs WHERE role = ? AND champion IN ({', '.join('?' * len(champions))}) "
+                          "ORDER BY patch DESC LIMIT ?", (role, *champions, BACKS_USED)).fetchall()
+    found = [dict(zip(BACK_PARTS, row)) for row in rows]
+    return [{**b, "start": json.loads(b["start"]), "buy": json.loads(b["buy"])} for b in found]
 
 
 def by_patch(champion, role):
@@ -391,7 +411,7 @@ def games_per_rank(where="1"):
                 db.execute(f"SELECT rank, COUNT(*) FROM players WHERE {where} GROUP BY rank")}
 
 
-def save_game(match_id, patch, builds=(), players=(), rank=None, leads=()):
+def save_game(match_id, patch, builds=(), players=(), rank=None, leads=(), backs=()):
     """Save one game. A game without rows is only remembered, so it is not read again. Returns True when it was new.
 
     With a rank the numbers of the players are kept for the AI score. Who won each lane is always counted.
@@ -408,6 +428,7 @@ def save_game(match_id, patch, builds=(), players=(), rank=None, leads=()):
             db.executemany(f"INSERT INTO players (patch, rank, {', '.join(PLAYER_PARTS)}) VALUES (?, ?{', ?' * len(PLAYER_PARTS)})",
                            [(patch, rank, *(p[part] for part in PLAYER_PARTS)) for p in players])
             db.executemany("INSERT INTO leads VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", [(patch, rank, *row) for row in leads])
+        db.executemany("INSERT INTO backs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [(patch, *(b[part] for part in BACK_PARTS)) for b in backs])
         db.executemany("INSERT INTO lanes VALUES (?, ?, ?, ?, 1, ?) ON CONFLICT (role, champion, rival, patch) "
                        "DO UPDATE SET games = games + 1, wins = wins + excluded.wins",
                        [(r["role"], r["champion"], r["rival"], patch, int(r["win"])) for r in rows])
@@ -421,7 +442,7 @@ def forget_old(patch):
         old = [p for p in known if patch_order(p) < patch_order(patch)][:-2]
         with db:
             for gone in old:
-                for table in ("games", "builds", "lanes", "players", "leads"):
+                for table in ("games", "builds", "lanes", "players", "leads", "backs"):
                     db.execute(f"DELETE FROM {table} WHERE patch = ?", (gone,))
         if old:
             try:
@@ -454,6 +475,14 @@ def read_players(match, timeline, by_number):
         p["rival"], p["minutes"] = rivals[0]["champion"], round(info["gameDuration"] / 60, 2)
     won = next((p["win"] for p in players if p["team"] == 100), False)
     return players, [(*row, int(won)) for row in story.leads()] if story else []
+
+
+def read_backs(timeline, players, items):
+    """What the ten players started with and bought on their first back, as rows for the table "backs"."""
+    found = early_buys.read(timeline, items)
+    return [{"champion": p["champion"], "role": p["role"], "rival": p["rival"], "win": int(p["win"]), "start": json.dumps(back["start"]),
+             "buy": json.dumps(back["buy"]), "at": back["at"], "spent": back["spent"], "died": int(back["died"])}
+            for p in players for back in [found.get(p["number"])] if back]
 
 
 def read_game(match, timeline, items, by_number):
@@ -733,7 +762,8 @@ class Reader(threading.Thread):
             counts = self.standard.get(source.rank, 0) < STANDARD_MOST
             players, leads = read_players(match, timeline, self.by_number)
             rows = read_game(match, timeline, self.items, self.by_number) if source.rank in RANKS[self.rank] else []
-            new = save_game(match_id, patch, rows, players, source.rank if counts else None, leads) and bool(players)
+            new = save_game(match_id, patch, rows, players, source.rank if counts else None, leads,
+                            read_backs(timeline, players, self.items)) and bool(players)
             if new and counts and patch == self.patch:
                 self.standard[source.rank] = self.standard.get(source.rank, 0) + 1
                 self.with_players += 1

@@ -1,17 +1,20 @@
 """What to buy with the gold you have: two or three ways to spend it, the one that fits your lane best first.
 
 One is always the way to the item you are building. The others are what good players buy early: Dark Seal on a mage, anti-heal against a
-champion who heals in lane, one cheap defensive part against somebody who kills you, boots, a ward. The rest of the gold goes into your item.
+champion who heals in lane, one cheap defensive part against somebody who kills you, boots, a ward. The rest of the gold goes into your item. For the first back real players decide: what they bought with your champion, your gold
+and above all against your opponent (early_buys.py). Our rules only begin, and count less with every real game.
 Everything is counted with the prices of the game and the parts you own. You decide, nothing is bought by the app.
 """
 
 import builds
 import champ_select
+import early_buys
 import item_logic
 from item_logic import name_set
 
 BOOTS, CONTROL_WARD, REFILLABLE = 1001, 2055, 2031
 DARK_SEAL, TEAR, CLOTH, MANTLE, BRAMBLE = 1082, 3070, 1029, 1033, 3076
+MEJAI = 3041  # Never suggested.
 POTIONS = {REFILLABLE, 2033}
 EARLY = 14 * 60  # Until then a potion that fills up again is worth its gold.
 BEGIN = 90  # Seconds. Before that you have only bought your first items.
@@ -97,7 +100,7 @@ def tricks(game, items, own):
         for enemy in enemies:
             who, much = enemy["key"].lower(), 0
             if who in LANE_HEALERS:
-                much = .9
+                much = .8
             elif who in item_logic.HEALERS and (level < 0 or deaths(enemy)):
                 much = .72
             if much and (wounds != BRAMBLE or who in BITERS):
@@ -106,8 +109,8 @@ def tricks(game, items, own):
                 break
 
     # Dark Seal: cheap, and it pays off as long as the lane is still going
-    if style in MAGES and DARK_SEAL in names and not {DARK_SEAL, 3041} & set(own) and game["time"] < EARLY:
-        found.append((.55 if level <= -2 else .85, "Dark Seal", [DARK_SEAL], "Ability power and health for little gold, and it grows with every kill and assist. "
+    if style in MAGES and DARK_SEAL in names and not {DARK_SEAL, MEJAI} & set(own) and game["time"] < EARLY:
+        found.append((.55 if level <= -2 else .83 if 750 <= game["gold"] < 950 else .66, "Dark Seal", [DARK_SEAL], "Ability power and health for little gold, and it grows with every kill and assist. "
                       "Dying takes a part of that away."))
 
     # Tear for everybody whose usual items need it: the earlier, the sooner it is full
@@ -115,7 +118,7 @@ def tricks(game, items, own):
     if TEAR in names and TEAR not in own and game["time"] < EARLY and not any(inside(i, TEAR, items) for i in own):
         needs = later(key, role, TEAR, items)
         if needs and not inside(target, TEAR, items):
-            found.append((.8, "Tear early", [TEAR], f"It fills up over time, so it is worth most when you buy it early. You need it for {needs}."))
+            found.append((.78, "Tear early", [TEAR], f"It fills up over time, so it is worth most when you buy it early. You need it for {needs}."))
 
     # One cheap defensive part, only against somebody who really kills you, and only when it is not wasted later
     enemy = enemies[0] if enemies and lane else None
@@ -126,7 +129,7 @@ def tricks(game, items, own):
         if needs and (level < 0 or deaths(enemy) or danger):
             why = f"{enemy['champion']} killed you {deaths(enemy)} times." if deaths(enemy) > 1 else f"{enemy['champion']} killed you already." if deaths(
                 enemy) else f"You are behind {enemy['champion']}." if level < 0 else f"{enemy['champion']} can kill you in one moment."
-            found.append((.88 if deaths(enemy) > 1 else .78 if deaths(enemy) or level < 0 else .68, f"{'Armor' if part == CLOTH else 'Magic resist'} first", [part],
+            found.append((.84 if deaths(enemy) > 1 else .78 if deaths(enemy) or level < 0 else .68, f"{'Armor' if part == CLOTH else 'Magic resist'} first", [part],
                           f"{why} {names[part]} helps right now, and you need it later for {needs}."))
 
     # Boots and a ward
@@ -149,12 +152,47 @@ def tricks(game, items, own):
     return found
 
 
-def baskets(game, items):
+def with_real(ours, main, real, game, own, items, name, target):
+    """Our options and what real players bought, the best three of both: (options, players who had your gold)."""
+    (mine, like), gold, lane = real, game["gold"], game["advice"].get("lane")
+    champion, rival = game["me"]["champion"], lane["key"].lower() if lane else None
+    near = early_buys.near(mine, gold)
+    points = early_buys.support(mine, like, rival, gold)
+    wards = sum(CONTROL_WARD in r["buy"] for r in near) / len(near) if near else 0
+    scored, known = [], {early_buys.core(o["buy"]) for o in ours}
+    for o, start in zip(ours, early_buys.RULES):
+        much = early_buys.worth(o["buy"], points, items)
+        twin = any(o is not other and early_buys.core(o["buy"]) == early_buys.core(other["buy"]) for other in ours)
+        scored.append((start + much * (wards if twin and CONTROL_WARD in o["buy"] else 1), o))
+    for buy_this in points:
+        _, same, _ = early_buys.counted(mine, buy_this, gold)
+        if buy_this in known or same < early_buys.LEAST or MEJAI in buy_this or not all(str(i) in items for i in buy_this):
+            continue
+        paid, pool = buy(buy_this, own, items)
+        if paid <= gold and slots(pool, items) <= SLOTS:
+            left = 0 if target in pool else item_logic.cost_left(target, pool, items)[0]
+            scored.append((early_buys.worth(buy_this, points, items), {
+                "title": "Real players", "buy": sorted(buy_this, key=lambda i: -items[str(i)]["gold"]), "cost": paid, "rest": gold - paid, "left": left,
+                "why": "It fits your gold and your champion."}))
+    scored.sort(key=lambda s: -s[0])
+    best = [o for _, o in scored[:3]]
+    if main and main["buy"] and main in ours and main not in best:
+        best[-1] = main
+    for o in best:
+        _, same, won = early_buys.counted(mine, early_buys.core(o["buy"]), gold)
+        if same:
+            o["why"] = f"{same} of {len(near)} real {champion} players with your gold bought this, {won} of them won." + (
+                "" if o["title"] in ("Real players", "For your item") else f" {o['why']}")
+    return best, len(near)
+
+
+def baskets(game, items, real=None):
     """What you could buy right now: {"first", "options": [...], "item", "next"}, or None when this is not the time for it.
 
     An option has "title", "buy" (items), "cost", "rest" (gold you keep), "left" (what your item costs after that) and "why". The first one fits best.
     tip: (name, gold) is what would fit this lane better still, and how much gold is missing.
     next: (item, gold) is the next bigger part, and how much gold is missing for it.
+    real: (first backs of your champion in your role, those of champions like yours), for the first back. players: how many had your gold.
     """
     advice, me, gold = game["advice"], game["me"], game["gold"]
     if not me or not advice or not advice["options"] or game["map"] != 11 or game["time"] < BEGIN:
@@ -187,7 +225,7 @@ def baskets(game, items):
     found = []
     if main and main["buy"]:
         big = any(items[str(i)]["from"] and items[str(i)]["gold"] >= BIG_PART for i in main["buy"])
-        found.append((.95 if big else .7, main))
+        found.append((.95 if big else .82, main))
     early = not any(len(items[str(i)]["from"]) >= 2 and items[str(i)]["gold"] >= 2000 for i in own)  # Nothing is finished yet.
     tip = None
     for much, title, extra, why in tricks(game, items, own):
@@ -196,7 +234,7 @@ def baskets(game, items):
         fits = option(title, extra, why)
         if fits:
             found.append((much, fits))
-        elif much >= .85 and not tip:
+        elif title.startswith("Anti-heal") and much >= .8 and not tip:
             need = item_logic.cost_left(extra[0], own, items)[0] - gold
             tip = (items[str(extra[0])]["name"], need) if need > 0 else None
     found.sort(key=lambda f: -f[0])
@@ -209,8 +247,12 @@ def baskets(game, items):
     if main and main["buy"] and sorted(main["buy"]) not in [sorted(c["buy"]) for c in clear[:3]]:  # The way to your item is always among them.
         clear = [*[c for c in clear if c is not main][:2], main]
 
+    clear, players, first = clear[:3], None, first_back(game, items)
+    if first and real:
+        clear, players = with_real(clear, main, real, game, own, items, name, item)
+
     # The next bigger part. Parts of parts count only when nothing bigger is missing.
     prices = {i: item_logic.cost_left(i, own, items)[0] for some in every for i in some}
     more = [(cost - gold, i) for i, cost in prices.items() if cost > gold]
     need = min([m for m in more if items[str(m[1])]["from"]] or more, default=None)
-    return {"first": first_back(game, items), "options": clear[:3], "item": name, "next": (need[1], need[0]) if need else None, "tip": tip}
+    return {"first": first, "players": players, "options": clear, "item": name, "next": (need[1], need[0]) if need else None, "tip": tip}

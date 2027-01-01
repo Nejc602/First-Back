@@ -23,6 +23,7 @@ import shared  # noqa: E402
 PLAYERS = 3000  # So many players of every rank, which is 300 games. That is enough for a comparison.
 MOST = 60_000  # Games of the newest patch. More would make the download too big.
 BEFORE = 10_000  # Games of the patch before.
+BACKS = 200_000  # First backs of a patch, which is 20,000 games.
 WORTH_IT = 300  # So many more games than on GitHub are needed for a new upload.
 
 
@@ -56,14 +57,15 @@ def collect(file):
         counts = dict(db.execute("SELECT patch, COUNT(*) FROM games WHERE used = 1 GROUP BY patch"))
         patches = sorted(counts, key=real_games.patch_order, reverse=True)
         patches = patches[:2]  # The patch before comes along, to see what the new one changed.
-        for table in ("games", "builds", "lanes"):
+        for table in ("games", "builds", "lanes", "backs"):
             columns, rows = [row[1] for row in db.execute(f"PRAGMA table_info({table})")], []
             for n, patch in enumerate(patches):
-                most = (MOST if n == 0 else BEFORE) * (10 if table == "builds" else 1)
+                most = BACKS if table == "backs" else (MOST if n == 0 else BEFORE) * (10 if table == "builds" else 1)
                 newest = f" ORDER BY rowid DESC LIMIT {most}" if table != "lanes" else ""
                 rows += db.execute(f"SELECT {', '.join(columns)} FROM {table} WHERE patch = ?{' AND used = 1' if table == 'games' else ''}{newest}",
                                    (patch,)).fetchall()
-            found[table] = columns, rows
+            if columns:
+                found[table] = columns, rows
         columns, rows = ["patch", "rank", *real_games.PLAYER_PARTS], []
         for rank in real_games.ALL_RANKS:
             rows += db.execute(f"SELECT {', '.join(columns)} FROM players WHERE rank = ? AND {real_games.ALL_NUMBERS} ORDER BY rowid DESC LIMIT ?",
@@ -73,6 +75,8 @@ def collect(file):
 
 
 def main(file=ROOT / "real_games.db"):
+    real_games.DATA_FILE = Path(file)
+    real_games.database().close()  # A file from an older version gets what is new.
     found, patch = collect(file)
     data = gzip.compress(json.dumps(found, separators=(",", ":")).encode(), 9, mtime=0)
     if len(data) > shared.BIGGEST:

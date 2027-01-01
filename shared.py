@@ -21,7 +21,7 @@ import updates
 PLACE = "https://raw.githubusercontent.com/Nejc602/First-Back/main/data/"
 FIRST_LOOK, LOOK_EVERY, AGAIN = 3, 3600, 300  # Seconds.
 BIGGEST, BIGGEST_OPEN = 40_000_000, 400_000_000  # Bytes, packed and unpacked.
-TABLES = ("games", "builds", "lanes", "players")
+TABLES = ("games", "builds", "lanes", "players", "backs")
 
 
 def saved_number():
@@ -63,6 +63,8 @@ def fill(new, tables, number):
         for table in real_games.TABLES:
             db.execute(table)
         for table in TABLES:
+            if table == "backs" and table not in tables:
+                continue  # Games from before this was saved.
             columns, rows = tables[table]
             known = {row[1] for row in db.execute(f"PRAGMA table_info({table})")}
             if not columns or not set(columns) <= known:

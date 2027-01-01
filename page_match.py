@@ -161,7 +161,8 @@ class MatchPage:
     def shopping(self, b, x, y, wide, game):
         """What your gold buys right now: two or three ways to spend it, the one that fits your lane best first."""
         items = self.app.info["items"]
-        found = shopping.baskets(game, items)
+        me = game["me"]
+        found = shopping.baskets(game, items, self.app.backs_of(me["key"], me["role"]) if me else None)
         if not found:
             return y
         start, some, top = b.mark(), found["options"], y
@@ -193,6 +194,9 @@ class MatchPage:
             a = b.write(left, y + 76, f"{left_text} You keep {option['rest']:,}.", "small", "text", room)
             ends.append(b.write(left, a + 3, option["why"], "small", "quiet", room))
         end = max(ends) + 16
+        if found["players"] is not None and not found["players"]:
+            b.put(x + 24, end + 8, f"There is no real first back of {me['champion']} with your gold yet, so these are our own rules.", "small", "dim")
+            end += 22
         if found["tip"]:
             b.put(x + 24, end + 8, f"{found['tip'][1]:,} gold more, and you could buy {found['tip'][0]}, which fits this lane.", "small", "gold")
             end += 22

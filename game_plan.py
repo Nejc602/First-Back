@@ -6,6 +6,7 @@ Champ select shows it as soon as your champion is locked in. It stays while the 
 import time
 
 import champ_select
+import early_buys
 import item_logic
 import match_coach
 import matchups
@@ -15,6 +16,7 @@ from review import count, review
 
 KEEP = 5 * 60  # Seconds after champ select. After that the match never began, because somebody left.
 ART = 640
+STARTS = 20  # So many real players of the champion are needed to show what they start with.
 
 
 def remember(app, key, role, rival, others):
@@ -109,6 +111,14 @@ def paint(b, app, x, y, wide, found):
                 b.put(place + 48, c + 34, f"{info['gold']:,} gold", "small", "quiet")
                 place += half / 2
         c += 54
+    begin = early_buys.starts(app.backs_of(key, role)[0]) if role else []
+    if begin and begin[0][3] >= STARTS:
+        some, n, won, whole = begin[0]
+        b.put(right, c + 14, "You start with", "strong", "gold")
+        for place, item in enumerate(i for i in some if str(i) in items):
+            b.picture(right + 44 * place, c + 26, "item", item, 38, tip=items[str(item)]["name"])
+        b.put(right + 44 * len(some) + 10, c + 49, f"{n} of {whole} real {me} players, {won} won", "small", "quiet", width=half - 44 * len(some) - 10)
+        c += 76
     goal = app.settings["goal"]
     if goal:
         b.put(right, c + 14, "Your goal", "strong", "gold")
