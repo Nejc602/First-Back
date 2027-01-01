@@ -19,13 +19,13 @@ from PIL import ImageGrab  # noqa: E402
 
 
 def setup():
-    """Click through the installer with the Enter key, in both languages."""
+    """Click through the installer with the Enter key, as a friend would."""
     def enter():
         ctypes.windll.user32.keybd_event(0x0D, 0, 0, 0)
         time.sleep(.05)
         ctypes.windll.user32.keybd_event(0x0D, 0, 2, 0)
 
-    for language in ("en", "sl"):
+    for language in ("en",):
         installer = subprocess.Popen([OUT / "First-Back-Setup.exe", f"/LANG={language}"])
         for number, seconds in ((1, 5), (2, 9), (3, 9)):
             time.sleep(seconds)
@@ -70,12 +70,26 @@ def pages():
         pump(3)
         shot(name)
         if name == "history":
-            for part in ("numbers", "moments"):
+            for part in ("numbers", "moments", "replay"):
                 page.choose(part)
                 pump(.5)
                 page.board.go_to(60)
                 shot(f"history {part}")
             page.choose("review")
+            app.share(app.shown_games[0])
+            pump(3)
+            app.shared_game.take(app.shared_game.copy)
+            shot("share")
+            assert app.shared_game.note[1] == "win", app.shared_game.note
+            import share
+            from PIL import Image
+            wide, high, data = share.pixels_of(app.shared_game.board.canvas)
+            file = SHOTS / f"{sys.argv[3]} shared picture.png"
+            file.write_bytes(share.as_png(wide, high, data))
+            assert len(set(Image.open(file).convert("RGB").getdata())) > 200, "the picture is empty"
+            copied = ImageGrab.grabclipboard()
+            assert copied and copied.size == (wide, high), copied
+            app.shared_game.close()
         if name == "champions":
             page.show_news()
             shot("settings")

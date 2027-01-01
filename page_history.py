@@ -4,6 +4,7 @@ AI score, and every moment of the game with its plus or minus."""
 import ai_score
 import match_coach
 import progress
+import replay
 from ai_score import who_carried
 from game_story import LEAD
 from look import mix
@@ -16,7 +17,7 @@ REVIEW = (("good", "What was good", "win", "check", "Nothing stood out."),
           ("bad", "What was bad", "loss", "close", "No big mistakes."),
           ("improve", "What to improve", "title", "improve", "Keep playing like this."))
 ROW = 88
-PARTS = [("Review", "review", "check"), ("Every number", "numbers", "list"), ("Plus and minus", "moments", "improve")]
+PARTS = [("Review", "review", "check"), ("Every number", "numbers", "list"), ("Plus and minus", "moments", "improve"), ("Replay", "replay", "time")]
 MOMENTS = 8  # So many good and bad moments at first. All with a button.
 ON_CURVE = 3  # Moments from so many points on are shown on the curve.
 DRAGONS = {"FIRE_DRAGON": "Infernal Dragon", "WATER_DRAGON": "Ocean Dragon", "AIR_DRAGON": "Cloud Dragon", "EARTH_DRAGON": "Mountain Dragon",
@@ -39,7 +40,7 @@ class HistoryPage:
 
     def __init__(self, app):
         self.app, self.open, self.touched, self.shown, self.part, self.every = app, None, False, SHOWN, "review", False
-        self.places = {}
+        self.places, self.copied, self.told = {}, None, None
         self.board = Board(app.stage, app, self.paint)
 
     def refresh(self):
@@ -232,9 +233,10 @@ class HistoryPage:
         b.line(x + edge, y, x + wide - edge, y)
         if more:
             b.chips(x + edge, y + 16, PARTS, self.part, self.choose)
-        b.button(x + wide - edge, y + 16, "Death map of this game", lambda: self.app.pages["map"].show_game(g), "quiet", "map", "e", 34)
+        left = b.button(x + wide - edge, y + 16, "Share", lambda: self.app.share(g), "quiet", "star", "e", 34)
+        b.button(left - 2, y + 16, "Death map", lambda: self.app.pages["map"].show_game(g), "quiet", "map", "e", 34)
         y += 66
-        part = {"numbers": self.numbers, "moments": self.moments}.get(self.part if more else "", self.review)
+        part = {"numbers": self.numbers, "moments": self.moments, "replay": self.replay}.get(self.part if more else "", self.review)
         return part(b, x + edge, y, wide - 2 * edge, g) + 14
 
     def review(self, b, x, y, wide, g):
@@ -402,6 +404,54 @@ class HistoryPage:
         return max(ends)
 
     # ----- Plus and minus -----
+
+    def replay(self, b, x, y, wide, g):
+        """What to watch in League's replay: the times, what happened there, and what to look at."""
+        some, good, back = replay.groups(g), replay.best(g), replay.first_back(g, self.short)
+        b.put(x, y + 16, "What to watch in the replay", "page")
+        text = f"Only what matters: {replay.summary(g)}. " if some else "You did not lose much with any single death. "
+        y = b.write(x, y + 26, text + "In League, open this game in your match history, download the replay and go to these times. League keeps replays only "
+                    "until the next patch.", "body", "quiet", wide) + 14
+        rows = [(f["from"], f"{replay.clock_of(f['from'])}", "until " + replay.clock_of(f["to"] + 5), [self.moment(m, g) for m in f["moments"]],
+                 replay.questions(g, f, self.short), f["points"], "loss") for f in some]
+        if back:
+            rows.append((back[0], replay.clock_of(back[0]), "first back", [("icon", "time", "Your first back", back[1])], [back[2]], None, "title"))
+        if good:
+            rows.append((max(0, good["at"] - replay.EARLIER), replay.clock_of(max(0, good["at"] - replay.EARLIER)), "until " + replay.clock_of(good["at"] + 5),
+                         [self.moment(good, g)], ["This helped your team most. What did you see that made it possible?"], good["points"], "win"))
+        for _, begin, until, moments, asks, points, color in sorted(rows, key=lambda r: r[0]):
+            b.line(x, y, x + wide, y)
+            b.put(x, y + 34, begin, "number", "gold")
+            b.put(x, y + 54, until, "small", "quiet")
+            left, half = x + 108, (wide - 108) * .46
+            a = y + 14
+            for kind, name, title, detail in moments:
+                if kind == "champion":
+                    b.champion(left, a + 2, name, 30)
+                else:
+                    b.card(left, a + 2, 30, 30, 15, "raised")
+                    b.icon(left + 7, a + 9, name, color, 16)
+                b.put(left + 42, a + 15, title, "strong", width=half - 110)
+                a = b.write(left + 42, a + 20, detail, "small", "quiet", half - 110) + 10
+            if points is not None:
+                b.put(left + half - 16, y + 29, f"{points_text(points)}%", "strong", color, "e")
+            place, c = left + half + 12, y + 14
+            for ask in asks:
+                b.icon(place, c + 1, "search", "title", 16)
+                c = b.write(place + 26, c, ask, "body", "text", x + wide - place - 26) + 7
+            y = max(a, c, y + 66) + 6
+        end = b.button(x, y + 6, "Copy these times", lambda: self.copy_times(g), "plain", "list")
+        b.put(end + 14, y + 29, self.told if self.told and self.copied == g["id"] else "To keep them next to the replay.", "small", "quiet")
+        return y + 50
+
+    def short(self, key):
+        return self.app.champions.get(key, {}).get("name", key)
+
+    def copy_times(self, g):
+        self.app.root.clipboard_clear()
+        self.app.root.clipboard_append(replay.as_text(g, self.short))
+        self.copied, self.told = g["id"], "Copied. Press Ctrl + V where you want them."
+        self.board.redraw()
 
     def moments(self, b, x, y, wide, g):
         """The chance to win minute by minute, and what you gained and lost for your team."""

@@ -23,6 +23,10 @@ from pathlib import Path
 
 VERSION = "1.2"
 NEWS = (
+    "First back: two or three ways to spend your gold, all on the way to your item, with what is left to pay.",
+    "Your plan: as soon as your champion is locked in, you see what to look out for, what you build first and your goal on one screen.",
+    "What to watch in the replay: the exact times of your most expensive deaths, and what to look at there.",
+    "Share: one game as a picture to copy into Discord or to save.",
     "A fairer AI score: your champion, your opponent and the length of the game are taken into account. You see how every point came together.",
     "Matchups: your champion against one enemy, with the win rate, the items that win most there and what to look out for.",
     "What to play: which of your champions to play more or less, what else could suit you, and when you play best.",

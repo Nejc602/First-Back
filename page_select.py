@@ -1,6 +1,7 @@
 """Champ select: whom to ban, whom you play against, which of your champions fits, and its runes, spells and first items."""
 
 import champ_select
+import game_plan
 import item_logic
 import waiting
 from champ_select import CHAMPION_ENOUGH, LANE_ENOUGH, ROLES
@@ -65,6 +66,9 @@ class SelectPage:
     def paint(self, b):
         app, select, champions = self.app, self.app.select, self.app.champions
         self.shown_picks = []
+        soon = None if select else game_plan.waiting_for(app)
+        if soon:
+            return game_plan.page(b, app, soon)
         if not select or not champions:
             return app.missing(b) or waiting.paint(b, app, "No champ select right now", "Bans, champions, runes and summoner spells for "
                                                    "you appear here as soon as champ select starts.",
@@ -84,6 +88,9 @@ class SelectPage:
         key = me["champion"] if me["locked"] else (
             self.clicked or me["champion"] or (self.shown_picks[0] if self.shown_picks else None))
 
+        if me["locked"] and key and role and not select["aram"]:
+            others = [(e["champion"], e["role"]) for e in select["enemies"] if e["champion"] != select["rival"]]
+            game_plan.remember(app, key, role, select["rival"], others)
         x, wide = b.column()
         if self.choosing:
             b.button(x, 26, "Back", lambda: self.choose(None), "plain", "back")
@@ -94,6 +101,9 @@ class SelectPage:
         b.put(x, 62, "Champ select", "hero")
         b.chips(x, 82, [(f"Automatic: {given}" if given else AUTO, AUTO), *((r, r) for r in ROLES)], self.role, self.choose_role)
         y = self.teams(b, x, 140, wide, select) + 26
+        if me["locked"] and key and role and not select["aram"]:
+            b.put(x, y + 14, "Your plan", "head")
+            y = game_plan.paint(b, app, x, y + 28, wide, {"key": key, "role": role, "rival": select["rival"], "others": others}) + 28
         if select.get("can_ban", True) and not me["locked"] and not select["aram"]:
             y = self.bans(b, x, y, wide, select, lanes) + 26
         if not me["locked"] or select["aram"]:

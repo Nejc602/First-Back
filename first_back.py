@@ -51,6 +51,7 @@ import profiles
 import progress
 import real_games
 import scout
+import share
 import shared
 import trends
 import updates
@@ -352,6 +353,8 @@ class App:
         self.rank, self.shown_key = match_history.my_rank(), None
         # {queue: (rank before, rank now, sentence)} of what is not celebrated yet, and the fireworks while they are on the screen.
         self.promoted, self.moment, self.show = {}, None, None
+        self.shared_game = None  # The window with the picture of a game.
+        self.before = None  # The plan for the match that begins soon: game_plan.py.
         self.pause = None  # (losses in a row, number of the last game, sentence) of a break message that waits.
         self.ranks_read, self.averages = (0, {}), {}
         self.plan_data, self.goal_message = None, (None, "")
@@ -584,7 +587,7 @@ class App:
         if phase != self.phase:
             if self.phase == "match":
                 self.rival, self.rival_sure, self.select_seen = None, False, 0  # The next match has another opponent.
-                self.plan = None
+                self.plan = self.before = None
                 self.scout.forget()
                 if phase == "waiting":
                     self.pages["post"].show(None)
@@ -599,6 +602,8 @@ class App:
                 self.go("match")
         if phase == "select":
             self.follow_select()
+            if self.before:
+                self.before["at"] = time.time()
         self.follow_champion()
         self.refresh()
 
@@ -608,7 +613,7 @@ class App:
         same = number == self.select_number if number and self.select_number else now - self.select_seen < 6
         self.select_number, self.select_seen = number, now
         if not same:
-            self.rival, self.rival_sure, self.plan = None, False, None
+            self.rival, self.rival_sure, self.plan, self.before = None, False, None, None
             self.pages["select"].new_match()
             self.go("select")
 
@@ -874,6 +879,15 @@ class App:
     def show_closed(self):
         self.show = None
         self.root.focus_set()
+
+    def share(self, game):
+        """The game as a picture to copy or save."""
+        if self.shared_game:
+            self.shared_game.close()
+
+        def closed():
+            self.shared_game = None
+        self.shared_game = share.Share(self, game, closed)
 
     def example_fireworks(self):
         """How it will look when you reach the next division. Only from the button in My champions."""

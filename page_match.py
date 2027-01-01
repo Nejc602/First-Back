@@ -1,7 +1,9 @@
 """In match: what to build next, how your lane goes, and how strong all ten players are."""
 
+import game_plan
 import item_logic
 import shop
+import shopping
 import waiting
 from champ_select import ROLES
 from look import COLORS, FONTS, mix
@@ -36,6 +38,10 @@ def lane_facts(lane):
     own = f" plus {lane['unspent']:,} unspent" if lane["unspent"] else ""  # Unspent gold that closes the gap.
     return ", ".join(f"{name} {mine:,}{own if name == 'item gold' else ''} against {theirs:,}" if isinstance(mine, int)
                      else f"{name} {mine} against {theirs}" for name, mine, theirs in lane["facts"])
+
+
+def me_key(game):
+    return game["me"]["key"].lower() if game["me"] else None
 
 
 class MatchPage:
@@ -75,6 +81,9 @@ class MatchPage:
         app, game = self.app, self.app.game
         if not game:
             self.choosing = False
+            soon = game_plan.waiting_for(app)
+            if soon:
+                return game_plan.page(b, app, soon)
             return app.missing(b) or waiting.paint(b, app, "No match right now", "What to build next and how strong everyone is appears "
                                                    "here as soon as your match starts.", ("Show me a sample match", app.toggle_sample))
         x, wide = b.column()
@@ -86,6 +95,10 @@ class MatchPage:
             y = b.write(x, y, game["no_advice"], "body", "quiet", wide) + 28
         else:
             y = self.options(b, x, y, wide, game, advice) + 14
+            y = self.shopping(b, x, y, wide, game)
+            soon = game_plan.waiting_for(app) if game["time"] < shopping.BEGIN and not self.over_game else None
+            if soon and soon["key"] == me_key(game):
+                y = game_plan.paint(b, app, x, y, wide, soon) + 14
             y = self.after(b, x, y, wide, advice)
             if self.changing or not advice["lane"] and game["map"] == 11 and len(game["enemies"]) > 1:
                 y = self.ask_rival(b, x, y, wide, game, advice["lane"]) + 20
@@ -144,6 +157,44 @@ class MatchPage:
             self.other_option(b, left, top, other_wide, round(space + spare), number, option)
             top += round(space + spare) + 12
         return y + high
+
+    def shopping(self, b, x, y, wide, game):
+        """What your gold buys right now: two or three ways to spend it, all on the way to your item."""
+        items = self.app.info["items"]
+        found = shopping.baskets(game, items)
+        if not found:
+            return y
+        start, some, top = b.mark(), found["options"], y
+        end = b.put(x + 24, y + 31, "Your first back" if found["first"] else "If you go back now", "head", "gold")
+        b.put(end + 14, y + 31, f"What {game['gold']:,} gold can buy", "small", "quiet")
+        if found["next"]:
+            item, need = found["next"]
+            b.put(x + wide - 24, y + 31, f"{need:,} gold more: {items[str(item)]['name']} at once", "small", "gold", "e")
+        y += 48
+        if not some:
+            y = b.write(x + 24, y, f"Your gold does not buy a part of {found['item']} yet.", "body", "quiet", wide - 48) + 16
+            b.card(x, top, wide, y - top, 12, "panel", under=start)
+            return y + 14
+        space, ends = (wide - 48) / 3, []
+        for n, option in enumerate(some):
+            left, room = x + 24 + space * n, space - 20
+            if n:
+                b.line(left - 12, y + 4, left - 12, y + 112)
+            b.put(left, y + 14, option["title"], "strong")
+            b.put(left + room, y + 14, f"{option['cost']:,} gold", "label", "gold", "e")
+            counted = {item: option["buy"].count(item) for item in dict.fromkeys(option["buy"])}
+            for m, (item, many) in enumerate(list(counted.items())[:6]):
+                place = left + 46 * m
+                b.picture(place, y + 26, "item", item, 40, tip=f"{items[str(item)]['name']}, {items[str(item)]['gold']:,} gold")
+                if many > 1:
+                    b.card(place + 24, y + 50, 20, 18, 6, "back")
+                    b.put(place + 34, y + 63, f"{many}x", "tiny strong", "text", "center")
+            left_text = f"{found['item']} is finished." if not option["left"] else f"{option['left']:,} gold left for {found['item']}."
+            a = b.write(left, y + 76, f"{left_text} You keep {option['rest']:,}.", "small", "text", room)
+            ends.append(b.write(left, a + 3, option["why"], "small", "quiet", room))
+        end = max(ends) + 16
+        b.card(x, top, wide, end - top, 12, "panel", under=start)
+        return end + 14
 
     def after(self, b, x, y, wide, advice):
         """What comes after the first item. In champ select you saw the same."""

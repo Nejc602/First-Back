@@ -33,6 +33,9 @@ The name comes from the first time you go back to base in a match: the moment wh
 - A progress report after every 5 games: what got better and what got worse.
 - How to improve: what you already do well, then your game part by part, for your role: the lane, first back, waves, vision, objectives and fights. With the exact moments that cost you the most, steps for the next game, and tips for every champion.
 - A map of where and when you die.
+- First back: two or three ways to spend your gold on the way to your item.
+- Your plan for the match on one screen, before it begins.
+- What to watch in the replay, with exact times, and a picture of every game to share.
 - Matchups: your champion against one enemy, from real games.
 - What to play: which of your champions win, and what else could suit you.
 - New patch: what it changed for your champions and items.

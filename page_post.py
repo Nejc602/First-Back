@@ -66,6 +66,9 @@ class PostPage:
         end = b.button(x, y, "Open the full review", self.full, "gold", "history")
         if g.get("moments"):
             end = b.button(end + 8, y, "Every moment", lambda: self.full("moments"), "plain", "improve")
+        if g.get("moments"):
+            end = b.button(end + 8, y, "What to watch in the replay", lambda: self.full("replay"), "plain", "time")
+        end = b.button(end + 8, y, "Share", lambda: self.app.share(g), "plain", "star")
         b.button(end + 8, y, "How to improve", lambda: self.app.go("improve"), "plain", "goal")
         return y + 36 + MARGIN
 
